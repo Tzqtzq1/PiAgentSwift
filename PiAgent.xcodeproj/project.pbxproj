@@ -1,0 +1,462 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 60;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		A10000000000000000000001 /* AgentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000001 /* AgentView.swift */; };
+		A10000000000000000000002 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000002 /* AppState.swift */; };
+		A10000000000000000000003 /* LoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000003 /* LoginView.swift */; };
+		A10000000000000000000004 /* MCPConfigView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000004 /* MCPConfigView.swift */; };
+		A10000000000000000000006 /* MemoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000006 /* MemoryView.swift */; };
+		A10000000000000000000007 /* PiAgentApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000007 /* PiAgentApp.swift */; };
+		A10000000000000000000008 /* ReminderTool.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000008 /* ReminderTool.swift */; };
+		A10000000000000000000009 /* PiAgentKit in Frameworks */ = {isa = PBXBuildFile; productRef = A90000000000000000000001 /* PiAgentKit */; };
+		A1000000000000000000000A /* WebBrowserTool.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000A /* WebBrowserTool.swift */; };
+		A1000000000000000000000B /* WebSearchTool.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000B /* WebSearchTool.swift */; };
+		A1000000000000000000000C /* SharedBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000C /* SharedBrowser.swift */; };
+		A1000000000000000000000E /* BrowserChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000E /* BrowserChatView.swift */; };
+		A1000000000000000000000F /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000F /* Theme.swift */; };
+		A10000000000000000000010 /* MarkdownView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000010 /* MarkdownView.swift */; };
+		A10000000000000000000011 /* SkillStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000011 /* SkillStore.swift */; };
+		A10000000000000000000012 /* SkillManagerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000012 /* SkillManagerView.swift */; };
+		A10000000000000000000013 /* ModelStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000013 /* ModelStore.swift */; };
+		A10000000000000000000014 /* ModelManagerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000014 /* ModelManagerView.swift */; };
+		A10000000000000000000015 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000015 /* Assets.xcassets */; };
+		A10000000000000000000016 /* OnboardingProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000016 /* OnboardingProfile.swift */; };
+		A10000000000000000000017 /* DiscoverService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000017 /* DiscoverService.swift */; };
+		A10000000000000000000018 /* DiscoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000018 /* DiscoverView.swift */; };
+		A10000000000000000000019 /* DiscoverDetailViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000019 /* DiscoverDetailViews.swift */; };
+		A1000000000000000000001A /* BossJobStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000001A /* BossJobStore.swift */; };
+		A1000000000000000000001B /* SaveJobsTool.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000001B /* SaveJobsTool.swift */; };
+		A1000000000000000000001C /* BubbleRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000001C /* BubbleRow.swift */; };
+		A1000000000000000000001D /* SessionMenuSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000001D /* SessionMenuSheet.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		A20000000000000000000001 /* AgentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentView.swift; sourceTree = "<group>"; };
+		A20000000000000000000002 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
+		A20000000000000000000003 /* LoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginView.swift; sourceTree = "<group>"; };
+		A20000000000000000000004 /* MCPConfigView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPConfigView.swift; sourceTree = "<group>"; };
+		A20000000000000000000006 /* MemoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryView.swift; sourceTree = "<group>"; };
+		A20000000000000000000007 /* PiAgentApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PiAgentApp.swift; sourceTree = "<group>"; };
+		A20000000000000000000008 /* ReminderTool.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReminderTool.swift; sourceTree = "<group>"; };
+		A20000000000000000000009 /* PiAgent.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PiAgent.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A2000000000000000000000A /* WebBrowserTool.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebBrowserTool.swift; sourceTree = "<group>"; };
+		A2000000000000000000000B /* WebSearchTool.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebSearchTool.swift; sourceTree = "<group>"; };
+		A2000000000000000000000C /* SharedBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedBrowser.swift; sourceTree = "<group>"; };
+		A2000000000000000000000E /* BrowserChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserChatView.swift; sourceTree = "<group>"; };
+		A2000000000000000000000F /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		A20000000000000000000010 /* MarkdownView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownView.swift; sourceTree = "<group>"; };
+		A20000000000000000000011 /* SkillStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkillStore.swift; sourceTree = "<group>"; };
+		A20000000000000000000012 /* SkillManagerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkillManagerView.swift; sourceTree = "<group>"; };
+		A20000000000000000000013 /* ModelStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelStore.swift; sourceTree = "<group>"; };
+		A20000000000000000000014 /* ModelManagerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelManagerView.swift; sourceTree = "<group>"; };
+		A20000000000000000000015 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		A20000000000000000000016 /* OnboardingProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingProfile.swift; sourceTree = "<group>"; };
+		A20000000000000000000017 /* DiscoverService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoverService.swift; sourceTree = "<group>"; };
+		A20000000000000000000018 /* DiscoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoverView.swift; sourceTree = "<group>"; };
+		A20000000000000000000019 /* DiscoverDetailViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoverDetailViews.swift; sourceTree = "<group>"; };
+		A2000000000000000000001A /* BossJobStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BossJobStore.swift; sourceTree = "<group>"; };
+		A2000000000000000000001B /* SaveJobsTool.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaveJobsTool.swift; sourceTree = "<group>"; };
+		A2000000000000000000001C /* BubbleRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BubbleRow.swift; sourceTree = "<group>"; };
+		A2000000000000000000001D /* SessionMenuSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionMenuSheet.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A30000000000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000000000000000000009 /* PiAgentKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		A40000000000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				A40000000000000000000002 /* iOSApp */,
+				A40000000000000000000003 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		A40000000000000000000002 /* iOSApp */ = {
+			isa = PBXGroup;
+			children = (
+				A20000000000000000000001 /* AgentView.swift */,
+				A20000000000000000000002 /* AppState.swift */,
+				A20000000000000000000003 /* LoginView.swift */,
+				A20000000000000000000004 /* MCPConfigView.swift */,
+				A20000000000000000000006 /* MemoryView.swift */,
+				A20000000000000000000007 /* PiAgentApp.swift */,
+				A20000000000000000000008 /* ReminderTool.swift */,
+				A2000000000000000000000A /* WebBrowserTool.swift */,
+				A2000000000000000000000B /* WebSearchTool.swift */,
+				A2000000000000000000000C /* SharedBrowser.swift */,
+				A2000000000000000000000E /* BrowserChatView.swift */,
+				A2000000000000000000000F /* Theme.swift */,
+				A20000000000000000000010 /* MarkdownView.swift */,
+				A20000000000000000000011 /* SkillStore.swift */,
+				A20000000000000000000012 /* SkillManagerView.swift */,
+				A20000000000000000000013 /* ModelStore.swift */,
+				A20000000000000000000014 /* ModelManagerView.swift */,
+				A20000000000000000000016 /* OnboardingProfile.swift */,
+				A20000000000000000000017 /* DiscoverService.swift */,
+				A20000000000000000000018 /* DiscoverView.swift */,
+				A20000000000000000000019 /* DiscoverDetailViews.swift */,
+				A2000000000000000000001A /* BossJobStore.swift */,
+				A2000000000000000000001B /* SaveJobsTool.swift */,
+				A2000000000000000000001C /* BubbleRow.swift */,
+				A2000000000000000000001D /* SessionMenuSheet.swift */,
+				A20000000000000000000015 /* Assets.xcassets */,
+			);
+			path = iOSApp;
+			sourceTree = "<group>";
+		};
+		A40000000000000000000003 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A20000000000000000000009 /* PiAgent.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		A50000000000000000000001 /* PiAgent */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A80000000000000000000002 /* Build configuration list for PBXNativeTarget "PiAgent" */;
+			buildPhases = (
+				A60000000000000000000001 /* Sources */,
+				A30000000000000000000001 /* Frameworks */,
+				A60000000000000000000002 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = PiAgent;
+			packageProductDependencies = (
+				A90000000000000000000001 /* PiAgentKit */,
+			);
+			productName = PiAgent;
+			productReference = A20000000000000000000009 /* PiAgent.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A50000000000000000000002 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2700;
+				LastUpgradeCheck = 2700;
+				TargetAttributes = {
+					A50000000000000000000001 = {
+						CreatedOnToolsVersion = 27.0;
+					};
+				};
+			};
+			buildConfigurationList = A80000000000000000000001 /* Build configuration list for PBXProject "PiAgent" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = A40000000000000000000001;
+			packageReferences = (
+				A90000000000000000000002 /* XCLocalSwiftPackageReference "." */,
+			);
+			productRefGroup = A40000000000000000000003 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A50000000000000000000001 /* PiAgent */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A60000000000000000000002 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000000000000000000015 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A60000000000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000000000000000000001 /* AgentView.swift in Sources */,
+				A10000000000000000000002 /* AppState.swift in Sources */,
+				A10000000000000000000003 /* LoginView.swift in Sources */,
+				A10000000000000000000004 /* MCPConfigView.swift in Sources */,
+				A10000000000000000000006 /* MemoryView.swift in Sources */,
+				A10000000000000000000007 /* PiAgentApp.swift in Sources */,
+				A10000000000000000000008 /* ReminderTool.swift in Sources */,
+				A1000000000000000000000A /* WebBrowserTool.swift in Sources */,
+				A1000000000000000000000B /* WebSearchTool.swift in Sources */,
+				A1000000000000000000000C /* SharedBrowser.swift in Sources */,
+				A1000000000000000000000E /* BrowserChatView.swift in Sources */,
+				A1000000000000000000000F /* Theme.swift in Sources */,
+				A10000000000000000000010 /* MarkdownView.swift in Sources */,
+				A10000000000000000000011 /* SkillStore.swift in Sources */,
+				A10000000000000000000012 /* SkillManagerView.swift in Sources */,
+				A10000000000000000000013 /* ModelStore.swift in Sources */,
+				A10000000000000000000014 /* ModelManagerView.swift in Sources */,
+				A10000000000000000000016 /* OnboardingProfile.swift in Sources */,
+				A10000000000000000000017 /* DiscoverService.swift in Sources */,
+				A10000000000000000000018 /* DiscoverView.swift in Sources */,
+				A10000000000000000000019 /* DiscoverDetailViews.swift in Sources */,
+				A1000000000000000000001A /* BossJobStore.swift in Sources */,
+				A1000000000000000000001B /* SaveJobsTool.swift in Sources */,
+				A1000000000000000000001C /* BubbleRow.swift in Sources */,
+				A1000000000000000000001D /* SessionMenuSheet.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		A70000000000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		A70000000000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		A70000000000000000000003 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_ASSET_PATHS = "";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				DEVELOPMENT_TEAM = Y722D3TSQQ;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Pi Agent";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "允许 Pi Agent 创建和管理提醒事项。";
+				INFOPLIST_KEY_NSRemindersUsageDescription = "允许 Pi Agent 创建提醒事项。";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.taozhangquan.PiAgentSwift;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A70000000000000000000004 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_ASSET_PATHS = "";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				DEVELOPMENT_TEAM = Y722D3TSQQ;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Pi Agent";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "允许 Pi Agent 创建和管理提醒事项。";
+				INFOPLIST_KEY_NSRemindersUsageDescription = "允许 Pi Agent 创建提醒事项。";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.taozhangquan.PiAgentSwift;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		A80000000000000000000001 /* Build configuration list for PBXProject "PiAgent" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A70000000000000000000001 /* Debug */,
+				A70000000000000000000002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A80000000000000000000002 /* Build configuration list for PBXNativeTarget "PiAgent" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A70000000000000000000003 /* Debug */,
+				A70000000000000000000004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		A90000000000000000000002 /* XCLocalSwiftPackageReference "." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = .;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		A90000000000000000000001 /* PiAgentKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A90000000000000000000002 /* XCLocalSwiftPackageReference "." */;
+			productName = PiAgentKit;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = A50000000000000000000002 /* Project object */;
+}
