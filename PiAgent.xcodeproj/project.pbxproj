@@ -34,6 +34,7 @@
 		A1000000000000000000001B /* SaveJobsTool.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000001B /* SaveJobsTool.swift */; };
 		A1000000000000000000001C /* BubbleRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000001C /* BubbleRow.swift */; };
 		A1000000000000000000001D /* SessionMenuSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000001D /* SessionMenuSheet.swift */; };
+		A1000000000000000000001E /* DocumentConvertTool.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000001E /* DocumentConvertTool.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -64,6 +65,7 @@
 		A2000000000000000000001B /* SaveJobsTool.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaveJobsTool.swift; sourceTree = "<group>"; };
 		A2000000000000000000001C /* BubbleRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BubbleRow.swift; sourceTree = "<group>"; };
 		A2000000000000000000001D /* SessionMenuSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionMenuSheet.swift; sourceTree = "<group>"; };
+		A2000000000000000000001E /* DocumentConvertTool.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentConvertTool.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -114,6 +116,7 @@
 				A2000000000000000000001B /* SaveJobsTool.swift */,
 				A2000000000000000000001C /* BubbleRow.swift */,
 				A2000000000000000000001D /* SessionMenuSheet.swift */,
+				A2000000000000000000001E /* DocumentConvertTool.swift */,
 				A20000000000000000000015 /* Assets.xcassets */,
 			);
 			path = iOSApp;
@@ -227,6 +230,7 @@
 				A1000000000000000000001B /* SaveJobsTool.swift in Sources */,
 				A1000000000000000000001C /* BubbleRow.swift in Sources */,
 				A1000000000000000000001D /* SessionMenuSheet.swift in Sources */,
+				A1000000000000000000001E /* DocumentConvertTool.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

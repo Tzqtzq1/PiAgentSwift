@@ -1,5 +1,6 @@
 import SwiftUI
 import Combine
+import UniformTypeIdentifiers
 import PiAgentKit
 
 // MARK: - ViewModel
@@ -20,8 +21,10 @@ final class AgentViewModel: ObservableObject {
     @Published var isRunning = false
     /// 额外注入 system prompt 的上下文（浏览器模式用它告诉 agent「当前页 = 用户看的页」）。
     var extraContext: String = ""
-    /// 待自动发送的指令（进入浏览器模式时自动发，如“搜索分析 Boss 职位”）。一次性。
+    /// 待自动发送的指令（进入浏览器模式时自动发，如”搜索分析 Boss 职位”）。一次性。
     @Published var pendingAutoPrompt: String?
+    /// 用户选择的待处理文件路径（文件选择器设置，send 时注入到上下文中）。
+    var pendingFilePath: String?
 
     private let identity: AppState.Identity
     private let config: AppState.ModelConfig
@@ -166,9 +169,15 @@ final class AgentViewModel: ObservableObject {
     }
 
     func send() {
-        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        var text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !isRunning else { return }
         guard URL(string: config.baseURL) != nil else { return }
+
+        // 若有待处理文件，把路径信息附加到用户消息中，引导模型调用 read_document
+        if let filePath = pendingFilePath {
+            text += "\n[附件文件路径: \(filePath)]"
+            pendingFilePath = nil
+        }
 
         input = ""
         bubbles.append(Bubble(role: .user, text: text))
@@ -178,12 +187,13 @@ final class AgentViewModel: ObservableObject {
         let skillRegistry = Self.buildSkillRegistry()
         var tools: [any Tool] = [
             CurrentTimeTool(), CalculatorTool(), HTTPFetchTool(),
-            SearchMemoryTool(store: memory, retriever: retriever),   // 记忆检索：FTS5+向量精排（参考 Osaurus）
-            ReminderTool(),                    // iOS 原生工具：创建提醒
-            WebSearchTool(),                   // 内嵌浏览器搜索（方案 C）
-            BrowserEvalTool(),                 // 浏览器原语：执行 JS（支持 await）
-            BrowserWaitTool(),                 // 浏览器原语：等元素/就绪
-            SaveJobsTool(),                    // 把抓到的岗位回填到招聘页（累加，上限 44）
+            SearchMemoryTool(store: memory, retriever: retriever),
+            ReminderTool(),
+            WebSearchTool(),
+            BrowserEvalTool(),
+            BrowserWaitTool(),
+            SaveJobsTool(),
+            DocumentConvertTool(),
         ]
         if !skillRegistry.skills.isEmpty {
             tools.append(LoadSkillTool(registry: skillRegistry))
@@ -575,6 +585,7 @@ struct AgentView: View {
     @State private var showModels = false
     @State private var showOnboard = false
     @State private var showDiscover = false
+    @State private var showDocPicker = false
 
     var body: some View {
         NavigationStack {
@@ -736,6 +747,11 @@ struct AgentView: View {
 
     private var inputBar: some View {
         HStack(spacing: 8) {
+            Button { showDocPicker = true } label: {
+                Image(systemName: "paperclip").font(.title3)
+            }
+            .disabled(vm.model?.isRunning ?? false)
+
             TextField("和 \(app.identity.agentName) 说点什么…", text: Binding(
                 get: { vm.model?.input ?? "" },
                 set: { vm.model?.input = $0 }
@@ -744,7 +760,6 @@ struct AgentView: View {
                 .lineLimit(1...4)
                 .disabled(vm.model?.isRunning ?? false)
             if vm.model?.isRunning ?? false {
-                // 运行中：显示"停止"按钮，可中断
                 Button { vm.model?.stop() } label: {
                     Image(systemName: "stop.circle.fill").font(.title2).foregroundStyle(.red)
                 }
@@ -756,6 +771,32 @@ struct AgentView: View {
             }
         }
         .padding().background(.bar)
+        .fileImporter(isPresented: $showDocPicker,
+                      allowedContentTypes: [.pdf, .plainText,
+                                            .init(filenameExtension: "docx")!, .init(filenameExtension: "doc")!,
+                                            .init(filenameExtension: "pptx")!, .init(filenameExtension: "ppt")!,
+                                            .init(filenameExtension: "xlsx")!, .init(filenameExtension: "xls")!,
+                                            .init(filenameExtension: "epub")!,
+                                            .init(filenameExtension: "csv")!, .init(filenameExtension: "rtf")!],
+                      allowsMultipleSelection: false) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                handlePickedFile(url)
+            }
+        }
+    }
+
+    private func handlePickedFile(_ url: URL) {
+        guard url.startAccessingSecurityScopedResource() else { return }
+        defer { url.stopAccessingSecurityScopedResource() }
+
+        let dest = FileManager.default.temporaryDirectory.appendingPathComponent(url.lastPathComponent)
+        try? FileManager.default.removeItem(at: dest)
+        try? FileManager.default.copyItem(at: url, to: dest)
+
+        let fileName = url.lastPathComponent
+        vm.model?.input = "请读取并分析这个文件的内容：\(fileName)"
+        vm.model?.pendingFilePath = dest.path
+        vm.model?.send()
     }
 }
 
