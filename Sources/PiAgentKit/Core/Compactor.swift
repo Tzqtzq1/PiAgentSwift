@@ -35,7 +35,11 @@ public struct Compactor: Sendable {
     ) async -> (messages: [Message], summary: String?) {
         guard shouldCompact(messages) else { return (messages, previousSummary) }
 
-        let splitIndex = max(0, messages.count - preserveRecentCount)
+        var splitIndex = max(0, messages.count - preserveRecentCount)
+        // 确保不会在 assistant(tool_calls) + toolResult 组之间切开
+        while splitIndex > 0 && splitIndex < messages.count && messages[splitIndex].role == .toolResult {
+            splitIndex -= 1
+        }
         let older = Array(messages[..<splitIndex])
         let recent = Array(messages[splitIndex...])
         guard !older.isEmpty else { return (messages, previousSummary) }

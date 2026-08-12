@@ -37,7 +37,21 @@ public struct OpenAIClient: LLMClient {
         let (bytes, response) = try await URLSession.shared.bytes(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             let code = (response as? HTTPURLResponse)?.statusCode ?? -1
-            throw AgentError.httpError(code)
+            var detail = ""
+            if code == 400 {
+                var bodyChunks: [String] = []
+                for try await line in bytes.lines { bodyChunks.append(line) }
+                let raw = bodyChunks.joined(separator: "\n")
+                if let data = raw.data(using: .utf8),
+                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let err = json["error"] as? [String: Any],
+                   let msg = err["message"] as? String {
+                    detail = msg
+                } else {
+                    detail = String(raw.prefix(500))
+                }
+            }
+            throw AgentError.httpError(code, detail: detail)
         }
 
         // 解析 SSE 流：每行 `data: {json}`，累积 text 和 tool_calls。
@@ -99,6 +113,14 @@ public struct OpenAIClient: LLMClient {
     private func buildRequestBody(systemPrompt: String, messages: [Message], tools: [any Tool]) -> [String: Any] {
         var apiMessages: [[String: Any]] = [["role": "system", "content": systemPrompt]]
 
+        // 按 tool_call_id 索引所有 toolResult，方便 assistant 消息后立刻附上
+        var toolResultsByCallId: [String: Message] = [:]
+        for m in messages where m.role == .toolResult {
+            if let callId = m.toolCallId, !callId.isEmpty {
+                toolResultsByCallId[callId] = m
+            }
+        }
+
         for m in messages {
             switch m.role {
             case .system:
@@ -108,7 +130,6 @@ public struct OpenAIClient: LLMClient {
             case .assistant:
                 var msg: [String: Any] = ["role": "assistant"]
                 let textPart = m.assistantText
-                msg["content"] = textPart.isEmpty ? NSNull() : textPart
                 let calls = m.toolCalls
                 if !calls.isEmpty {
                     msg["tool_calls"] = calls.map { tc in
@@ -121,14 +142,24 @@ public struct OpenAIClient: LLMClient {
                             ],
                         ] as [String: Any]
                     }
+                    if !textPart.isEmpty { msg["content"] = textPart }
+                } else {
+                    msg["content"] = textPart.isEmpty ? "" : textPart
                 }
                 apiMessages.append(msg)
+                // 紧跟 assistant 后面输出它对应的 tool results
+                for tc in calls {
+                    if let result = toolResultsByCallId[tc.id] {
+                        apiMessages.append([
+                            "role": "tool",
+                            "tool_call_id": tc.id,
+                            "content": result.text,
+                        ])
+                    }
+                }
             case .toolResult:
-                apiMessages.append([
-                    "role": "tool",
-                    "tool_call_id": m.toolCallId ?? "",
-                    "content": m.text,
-                ])
+                // 已在 assistant 分支里处理，跳过
+                continue
             }
         }
 
@@ -192,19 +223,21 @@ private struct StreamChunk: Decodable {
 }
 
 public enum AgentError: Error, LocalizedError {
-    case httpError(Int)
+    case httpError(Int, detail: String = "")
     public var errorDescription: String? {
         switch self {
-        case .httpError(let code):
-            // 给出可操作的中文提示，而不是干巴巴的状态码。
+        case .httpError(let code, let detail):
+            let base: String
             switch code {
-            case 401: return "模型认证失败（401）：API Key 可能错误或过期，请在设置里检查。"
-            case 403: return "无权限（403）：该 Key 可能没有此模型的访问权限。"
-            case 404: return "找不到接口（404）：Base URL 或模型名可能填错了。"
-            case 429: return "请求过于频繁或额度不足（429）：稍后再试或检查账户余额。"
-            case 500...599: return "模型服务端错误（\(code)）：对方服务暂时不可用，请稍后重试。"
-            default: return "LLM 请求失败，HTTP \(code)。"
+            case 400: base = "请求格式错误（400）"
+            case 401: base = "模型认证失败（401）：API Key 可能错误或过期，请在设置里检查。"
+            case 403: base = "无权限（403）：该 Key 可能没有此模型的访问权限。"
+            case 404: base = "找不到接口（404）：Base URL 或模型名可能填错了。"
+            case 429: base = "请求过于频繁或额度不足（429）：稍后再试或检查账户余额。"
+            case 500...599: base = "模型服务端错误（\(code)）：对方服务暂时不可用，请稍后重试。"
+            default: base = "LLM 请求失败，HTTP \(code)。"
             }
+            return detail.isEmpty ? base : "\(base)\n\(detail)"
         }
     }
 }
