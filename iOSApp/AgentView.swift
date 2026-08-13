@@ -25,6 +25,8 @@ final class AgentViewModel: ObservableObject {
     @Published var pendingAutoPrompt: String?
     /// 用户选择的待处理文件路径（文件选择器设置，send 时注入到上下文中）。
     var pendingFilePath: String?
+    /// 待处理文件的显示名。
+    var pendingFileName: String?
 
     private let identity: AppState.Identity
     private let config: AppState.ModelConfig
@@ -170,13 +172,18 @@ final class AgentViewModel: ObservableObject {
 
     func send() {
         var text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isRunning else { return }
+        guard (!text.isEmpty || pendingFilePath != nil), !isRunning else { return }
         guard URL(string: config.baseURL) != nil else { return }
 
         // 若有待处理文件，把路径信息附加到用户消息中，引导模型调用 read_document
         if let filePath = pendingFilePath {
+            let fileName = pendingFileName ?? "文件"
+            if text.isEmpty {
+                text = "请读取并分析这个文件的内容：\(fileName)"
+            }
             text += "\n[附件文件路径: \(filePath)]"
             pendingFilePath = nil
+            pendingFileName = nil
         }
 
         input = ""
@@ -746,31 +753,54 @@ struct AgentView: View {
     }
 
     private var inputBar: some View {
-        HStack(spacing: 8) {
-            Button { showDocPicker = true } label: {
-                Image(systemName: "paperclip").font(.title3)
+        VStack(spacing: 0) {
+            // 已选文件提示条
+            if let fileName = vm.model?.pendingFileName {
+                HStack(spacing: 6) {
+                    Image(systemName: "doc.fill").font(.caption).foregroundStyle(.blue)
+                    Text(fileName).font(.caption).lineLimit(1)
+                    Spacer()
+                    Button {
+                        vm.model?.pendingFilePath = nil
+                        vm.model?.pendingFileName = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(Color.blue.opacity(0.08))
+                .cornerRadius(8)
+                .padding(.horizontal).padding(.top, 6)
             }
-            .disabled(vm.model?.isRunning ?? false)
 
-            TextField("和 \(app.identity.agentName) 说点什么…", text: Binding(
-                get: { vm.model?.input ?? "" },
-                set: { vm.model?.input = $0 }
-            ), axis: .vertical)
-                .textFieldStyle(.roundedBorder)
-                .lineLimit(1...4)
+            HStack(spacing: 8) {
+                Button { showDocPicker = true } label: {
+                    Image(systemName: "paperclip").font(.title3)
+                }
                 .disabled(vm.model?.isRunning ?? false)
-            if vm.model?.isRunning ?? false {
-                Button { vm.model?.stop() } label: {
-                    Image(systemName: "stop.circle.fill").font(.title2).foregroundStyle(.red)
+
+                TextField("和 \(app.identity.agentName) 说点什么…", text: Binding(
+                    get: { vm.model?.input ?? "" },
+                    set: { vm.model?.input = $0 }
+                ), axis: .vertical)
+                    .textFieldStyle(.roundedBorder)
+                    .lineLimit(1...4)
+                    .disabled(vm.model?.isRunning ?? false)
+                if vm.model?.isRunning ?? false {
+                    Button { vm.model?.stop() } label: {
+                        Image(systemName: "stop.circle.fill").font(.title2).foregroundStyle(.red)
+                    }
+                } else {
+                    Button { vm.model?.send() } label: {
+                        Image(systemName: "arrow.up.circle.fill").font(.title2)
+                    }
+                    .disabled((vm.model?.input.trimmingCharacters(in: .whitespaces).isEmpty ?? true)
+                              && vm.model?.pendingFilePath == nil)
                 }
-            } else {
-                Button { vm.model?.send() } label: {
-                    Image(systemName: "arrow.up.circle.fill").font(.title2)
-                }
-                .disabled(vm.model?.input.trimmingCharacters(in: .whitespaces).isEmpty ?? true)
             }
+            .padding()
         }
-        .padding().background(.bar)
+        .background(.bar)
         .fileImporter(isPresented: $showDocPicker,
                       allowedContentTypes: [.pdf, .plainText,
                                             .init(filenameExtension: "docx")!, .init(filenameExtension: "doc")!,
@@ -793,10 +823,8 @@ struct AgentView: View {
         try? FileManager.default.removeItem(at: dest)
         try? FileManager.default.copyItem(at: url, to: dest)
 
-        let fileName = url.lastPathComponent
-        vm.model?.input = "请读取并分析这个文件的内容：\(fileName)"
         vm.model?.pendingFilePath = dest.path
-        vm.model?.send()
+        vm.model?.pendingFileName = url.lastPathComponent
     }
 }
 
