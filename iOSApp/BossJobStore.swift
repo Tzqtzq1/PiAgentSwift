@@ -1,5 +1,8 @@
 import Foundation
 import Combine
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// Boss 岗位累积存储：agent 从 Boss 页面抓到的岗位不断累加，去重，最多保留 44 条。
 ///
@@ -46,4 +49,42 @@ final class BossJobStore: ObservableObject {
             UserDefaults.standard.set(data, forKey: key)
         }
     }
+}
+
+/// 把用户选的聊天照片拷进沙箱，会话恢复时还能读到。
+enum ImageAttachmentStore {
+    static var directory: URL {
+        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("PiAgentImages", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    static func save(data: Data, fileExtension: String = "jpg") -> String? {
+        let ext = fileExtension.isEmpty ? "jpg" : fileExtension.lowercased()
+        let dest = directory.appendingPathComponent("\(UUID().uuidString).\(ext)")
+        do {
+            try data.write(to: dest, options: .atomic)
+            return dest.path
+        } catch {
+            return nil
+        }
+    }
+
+    /// 相册/文件挑来的图统一转 JPEG，避免 HEIC 扩展名和内容不一致。
+    static func savePickedImage(data: Data) -> String? {
+        #if canImport(UIKit)
+        if let image = UIImage(data: data), let jpeg = image.jpegData(compressionQuality: 0.85) {
+            return save(data: jpeg, fileExtension: "jpg")
+        }
+        #endif
+        return save(data: data, fileExtension: "jpg")
+    }
+
+    #if canImport(UIKit)
+    static func saveJPEG(from image: UIImage, quality: CGFloat = 0.85) -> String? {
+        guard let data = image.jpegData(compressionQuality: quality) else { return nil }
+        return save(data: data, fileExtension: "jpg")
+    }
+    #endif
 }

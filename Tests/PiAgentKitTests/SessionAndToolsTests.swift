@@ -41,6 +41,58 @@ final class SessionAndToolsTests: XCTestCase {
         XCTAssertFalse(store.listSessions().contains(sid))
     }
 
+    /// 用户消息里的本地图片只存路径，不把 base64 写进会话文件。
+    func testSessionRoundTripWithImagePart() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pi-test-\(UUID().uuidString)")
+        let store = SessionStore(directory: tmp)
+        let sid = "img1"
+        let img = ImageContent(path: "/tmp/job-shot.jpg", mimeType: "image/jpeg")
+        try store.save(sessionId: sid, messages: [.user("看图识岗", images: [img])])
+        let loaded = try store.load(sessionId: sid)
+        XCTAssertEqual(loaded.count, 1)
+        XCTAssertEqual(loaded[0].images.count, 1)
+        XCTAssertEqual(loaded[0].images.first?.path, "/tmp/job-shot.jpg")
+        XCTAssertEqual(loaded[0].images.first?.mimeType, "image/jpeg")
+        XCTAssertEqual(loaded[0].text, "看图识岗")
+        let raw = try Data(contentsOf: tmp.appendingPathComponent("\(sid).json"))
+        let json = String(data: raw, encoding: .utf8) ?? ""
+        XCTAssertFalse(json.contains("base64"), "会话不应内嵌图片数据")
+        XCTAssertTrue(json.contains("job-shot.jpg"))
+    }
+
+    func testImageContentMimeType() {
+        XCTAssertEqual(ImageContent.mimeType(forPath: "/a/b.PNG"), "image/png")
+        XCTAssertEqual(ImageContent.mimeType(forPath: "/a/b.heic"), "image/heic")
+        XCTAssertEqual(ImageContent.mimeType(forPath: "/a/b.webp"), "image/webp")
+        XCTAssertEqual(ImageContent.mimeType(forPath: "/a/b.jpg"), "image/jpeg")
+    }
+
+    /// 1×1 PNG 压成 JPEG data URL，供视觉接口使用。
+    func testImagePayloadJPEGFromTinyPNG() throws {
+        let png = Data([
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+            0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+            0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41,
+            0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+            0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+            0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+            0x42, 0x60, 0x82,
+        ])
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pi-img-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let path = dir.appendingPathComponent("t.png").path
+        try png.write(to: URL(fileURLWithPath: path))
+        let jpeg = ImagePayload.jpegData(fromPath: path)
+        XCTAssertNotNil(jpeg)
+        XCTAssertGreaterThan(jpeg?.count ?? 0, 0)
+        let dataURL = try XCTUnwrap(ImagePayload.dataURL(fromPath: path))
+        XCTAssertTrue(dataURL.hasPrefix("data:image/jpeg;base64,"))
+        XCTAssertNil(ImagePayload.jpegData(fromPath: "/no/such/file.png"))
+    }
+
     /// 验证 agent 能从已有历史恢复后继续。
     func testAgentResumeFromHistory() async {
         let history: [Message] = [.user("之前的问题"), Message(role: .assistant, content: [.text("之前的回答")], stopReason: .endTurn)]

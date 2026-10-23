@@ -1,7 +1,11 @@
 import SwiftUI
 import Combine
 import UniformTypeIdentifiers
+import PhotosUI
 import PiAgentKit
+#if canImport(UIKit)
+import UIKit
+#endif
 
 // MARK: - ViewModel
 
@@ -14,6 +18,7 @@ final class AgentViewModel: ObservableObject {
         let role: Role
         var text: String
         var isToolCall: Bool = false
+        var imagePaths: [String] = []
     }
 
     @Published var bubbles: [Bubble] = []
@@ -27,6 +32,19 @@ final class AgentViewModel: ObservableObject {
     var pendingFilePath: String?
     /// 待处理文件的显示名。
     var pendingFileName: String?
+    /// 待发送的聊天图片（本地路径）。
+    @Published var pendingImages: [PendingImage] = []
+
+    struct PendingImage: Identifiable, Equatable {
+        let id: UUID
+        let path: String
+        let name: String
+        init(id: UUID = UUID(), path: String, name: String) {
+            self.id = id
+            self.path = path
+            self.name = name
+        }
+    }
 
     private let identity: AppState.Identity
     private let config: AppState.ModelConfig
@@ -44,6 +62,8 @@ final class AgentViewModel: ObservableObject {
 
     // Hermes 式记忆：分层记忆存储 + 复盘器 + 整合器
     private let memory: MemoryStore
+    /// 结构化求职档案（填招聘表用，和散文记忆分开）。
+    private let career: CareerProfileStore
     private let reviewer = MemoryReviewer()
     private let consolidator = MemoryConsolidator()
     // 两阶段检索：SQLite FTS5 + 本地向量精排（可能因平台不可用而为 nil）
@@ -75,6 +95,7 @@ final class AgentViewModel: ObservableObject {
         self.sessionId = UserDefaults.standard.string(forKey: lastKey) ?? sessionId
         self.mcpServers = mcpServers
         self.memory = MemoryStore(userId: identity.userName)
+        self.career = CareerProfileStore(userId: identity.userName)
         // 两阶段检索：每用户一个 SQLite 库 + 本地词向量 embedder。建库失败则降级为 nil。
         let safeUser = identity.userName.isEmpty ? "guest" : identity.userName.replacingOccurrences(of: "/", with: "_")
         let dbURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -95,7 +116,8 @@ final class AgentViewModel: ObservableObject {
         loadedHistory = (try? store.load(sessionId: sessionId)) ?? []
         bubbles = loadedHistory.compactMap { m in
             switch m.role {
-            case .user: return Bubble(role: .user, text: m.text)
+            case .user:
+                return Bubble(role: .user, text: m.text, imagePaths: m.images.map(\.path))
             case .assistant where !m.assistantText.isEmpty:
                 return Bubble(role: .assistant, text: m.assistantText)
             default: return nil
@@ -172,8 +194,14 @@ final class AgentViewModel: ObservableObject {
 
     func send() {
         var text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (!text.isEmpty || pendingFilePath != nil), !isRunning else { return }
+        let images = pendingImages
+        guard (!text.isEmpty || pendingFilePath != nil || !images.isEmpty), !isRunning else { return }
         guard URL(string: config.baseURL) != nil else { return }
+
+        if useLocalBackend && !images.isEmpty {
+            bubbles.append(Bubble(role: .toolResult, text: "💥 端侧模型暂不支持看图，请先切到云端后再发图片。"))
+            return
+        }
 
         // 若有待处理文件，把路径信息附加到用户消息中，引导模型调用 read_document
         if let filePath = pendingFilePath {
@@ -186,8 +214,16 @@ final class AgentViewModel: ObservableObject {
             pendingFileName = nil
         }
 
+        if text.isEmpty && !images.isEmpty {
+            text = "请看图回答。如果我没有具体提问，请描述图片内容。"
+        }
+
+        let imageContents = images.map {
+            ImageContent(path: $0.path, mimeType: ImageContent.mimeType(forPath: $0.path))
+        }
+        pendingImages = []
         input = ""
-        bubbles.append(Bubble(role: .user, text: text))
+        bubbles.append(Bubble(role: .user, text: text, imagePaths: imageContents.map(\.path)))
         isRunning = true
 
         // 技能：内置一个示例；实际可从 App bundle 的 Skills 目录 discover。
@@ -195,10 +231,19 @@ final class AgentViewModel: ObservableObject {
         var tools: [any Tool] = [
             CurrentTimeTool(), CalculatorTool(), HTTPFetchTool(),
             SearchMemoryTool(store: memory, retriever: retriever),
+            GetCareerProfileTool(store: career),
+            UpdateCareerProfileTool(store: career),
             ReminderTool(),
             WebSearchTool(),
             BrowserEvalTool(),
             BrowserWaitTool(),
+            BrowserObserveTool(),
+            BrowserVisualObserveTool(),
+            BrowserActionTool(),
+            BrowserCareerFormPlanTool(store: career),
+            BrowserSnapshotTool(),
+            BrowserFillFormTool(),
+            BrowserTabsTool(),
             SaveJobsTool(),
             DocumentConvertTool(),
         ]
@@ -211,6 +256,7 @@ final class AgentViewModel: ObservableObject {
         let systemPrompt = identity.systemPrompt()
             + skillRegistry.availableListForPrompt()
             + memory.buildMemoryBlock()
+            + career.buildPromptBlock()
             + extraContext
 
         var assistantIndex = bubbles.count
@@ -238,7 +284,7 @@ final class AgentViewModel: ObservableObject {
                 }
             )
 
-            let newMessages = await agent.run(userInput: text) { [weak self] event in
+            let newMessages = await agent.run(userInput: text, images: imageContents) { [weak self] event in
                 Task { @MainActor in
                     guard let self else { return }
                     switch event {
@@ -287,12 +333,64 @@ final class AgentViewModel: ObservableObject {
         }
     }
 
-    // MARK: 记忆读写（供 MemoryView 查看/编辑，让记忆透明可控）
-
     func memoryProfile() -> String { memory.loadUserProfile() }
     func memoryFacts() -> [String] { memory.loadFacts() }
     func saveMemoryProfile(_ text: String) { memory.saveUserProfile(text) }
     func removeMemoryFact(_ fact: String) { memory.removeFact(fact) }
+
+    func careerProfile() -> CareerProfile { career.load() }
+    func saveCareerProfile(_ profile: CareerProfile) { career.save(profile) }
+    func clearCareerProfile() { career.clear() }
+
+    /// 浏览器里「按档案填当前申请页」的固定指令。
+    static let applyCurrentPagePrompt = """
+    请按我的求职档案填写当前这个申请页（用我配置的云端模型，不要编造）：\
+    1) load_skill("job-apply")； get_career_profile；\
+    2) 若刚点过投递：browser_tabs action=wait_popup，再 switch 到 popup 标签（没有弹窗就留在当前页）；\
+    3) browser_plan_career_form 生成字段映射，不要自己猜档案值；\
+    4) 把 fillable 用 browser_fill_form 一次填入，然后 browser_observe 验证；\
+    5) 自绘下拉、日期和下一步用 browser_action 每次只操作一个 ref，操作后重新 observe；需要滚动时按 scrollContainers 的 canScrollUp/canScrollDown 决定方向；\
+    6) missingRequired 或表单必填但档案没有的：停下问我，每次最多 3 项；我答完立刻 update_career_profile；\
+    7) 不要点击提交/投递/发送。列出已填 / 仍空 / 需手填。验证码和滑块留给用户。
+    """
+
+    /// 上传简历 / 问答补全求职档案。
+    static func careerIntakePrompt(hasResume: Bool) -> String {
+        if hasResume {
+            return """
+            请用我登录配置的云端模型，根据附件简历补全求职档案（禁止编造）：\
+            1) load_skill("career-intake")；\
+            2) 用 read_document 读取附件；\
+            3) 只把简历里明确出现的字段 update_career_profile；\
+            4) 再 get_career_profile，对照【待补全】向我提问，每次最多 3 个问题；\
+            5) 我每答一轮，立刻 update_career_profile 记住，再问下一批，直到核心字段齐或我说先到这里。
+            """
+        }
+        return """
+        请用问答帮我补全求职档案（用我配置的云端模型，禁止编造）：\
+        1) load_skill("career-intake")；\
+        2) get_career_profile，看【待补全】；\
+        3) 每次最多问 3 个空缺，我回答后立刻 update_career_profile 记住；\
+        4) 我不想答的就跳过。问完核心项后用几句话总结档案完整度。
+        """
+    }
+
+    /// 把用户挑的文档拷进临时目录，供 read_document 使用。返回显示名；失败返回 nil。
+    @discardableResult
+    func importDocument(from url: URL) -> String? {
+        guard url.startAccessingSecurityScopedResource() else { return nil }
+        defer { url.stopAccessingSecurityScopedResource() }
+        let dest = FileManager.default.temporaryDirectory.appendingPathComponent(url.lastPathComponent)
+        try? FileManager.default.removeItem(at: dest)
+        do {
+            try FileManager.default.copyItem(at: url, to: dest)
+        } catch {
+            return nil
+        }
+        pendingFilePath = dest.path
+        pendingFileName = url.lastPathComponent
+        return url.lastPathComponent
+    }
 
     /// 是否已有画像（决定“发现”页是否个性化）。
     var hasProfile: Bool {
@@ -556,23 +654,69 @@ final class AgentViewModel: ObservableObject {
                 name: "web-browsing",
                 description: "用内嵌浏览器操作网页（读正文/点击/填表/滚动/抓数据/在已登录站点操作）时加载",
                 content: """
-                你有两个浏览器原语，作用于同一个带用户登录态的可见 WebView：
-                - browser_eval(js)：执行 JS 函数体，可用 await，用 return 返回（对象自动 JSON 化）
-                - browser_wait(selector?)：轮询等元素出现 / 页面就绪
+                浏览器原语，作用于带用户登录态的可见 WebView（可有多个标签）：
+                - browser_eval(js) / browser_wait(selector?)
+                - browser_observe：读可操作元素、方框、弹层和滚动容器
+                - browser_visual_observe：DOM 看不到时的端侧 OCR/矩形方框兜底，原图不上传
+                - browser_action：按 ref 做单步 click/type/select/scroll/focus，并返回 changed
+                - browser_plan_career_form：把页面字段映射到求职档案
+                - browser_snapshot：兼容旧表单流程
+                - browser_fill_form：一次填多个字段（target=ref）
+                - browser_tabs：list / switch / close / wait_popup
 
-                黄金法则：每次导航或点击后，先 browser_wait 再读取——直接读会读到空内容。
+                黄金法则：Observe → 只执行一个 Action → Wait → Observe 验证。填申请表先 plan，普通文本框可批量 fill_form，自绘控件必须单步 action。
+                只有 DOM/ARIA 观察不足时才用 visual_observe；有 domRef 用 ref，没有时才 click_point。
+                window.open / target=_blank 会自动变成新 popup 标签，用 tabs switch 过去，不要在列表页 load 新 URL。
 
-                套路（按实际 DOM 改选择器，别套死模板）：
-                · 打开：browser_eval `location.href="https://…"; return "go";` 然后 browser_wait()
-                · 读正文：克隆 body，删 script/style/nav/footer，取 article||main||body 的 textContent
-                · 点击：querySelector(sel).scrollIntoView(); .click()，点完 browser_wait("预期新元素")
-                · 填表：设 el.value 后派发 input/change 事件（bubbles:true），否则响应式框架不认
-                · 抓列表：return JSON.stringify([...querySelectorAll(".item")].map(n=>({...})))
-                · 等异步：eval 里 for 循环 + await setTimeout 轮询直到元素出现
+                点击：优先 browser_action target=eN，点完再 observe。
+                读正文：克隆 article||main||body，删 script/style。
+                """
+            ),
+            Skill(
+                name: "job-apply",
+                description: "在已打开的招聘/公司官网申请页，按求职档案规划、填表、验证，禁止提交",
+                content: """
+                目标：把用户自己的求职档案填进**当前申请页**（可能是新标签或本页弹层）。禁止编造，禁止点提交。
 
-                定位技巧：先 return document.title+location.href 确认页面；再 return body.innerText.slice(0,500) 看结构；再探选择器。
+                ## 硬性禁止
+                - 禁止点击「提交 / 投递 / 立即申请 / 发送 / Submit / Apply」。填完必须停。
+                - 禁止编造。没有的先问用户，答完立刻 update_career_profile 再 fill_form。
+                - 禁止硬闯验证码、滑块。跨域 iframe 读不到就告诉用户。
+                - 禁止用循环 browser_eval 一个一个格子填——必须 browser_fill_form 一次写完能填的。
 
-                限制（如实告知用户）：需登录的站点先让用户在「打开浏览器」界面登一次；反爬站点可能返回空页/验证码；跨域 iframe 读不到。
+                ## 步骤
+                1. get_career_profile。档案空则改走 career-intake。
+                2. 若用户刚点投递：browser_tabs action=wait_popup。返回 popup:tN 就 switch 到该 id；返回 modal 就留在当前页。
+                3. browser_plan_career_form。它是“填什么”的默认来源，不要自己猜档案值。
+                4. 将 fillable 调用 **一次** browser_fill_form，然后 browser_observe 核对实际 value。
+                5. 自绘 combobox/日期选择器：browser_action select/click 打开 → browser_observe 读新 option → browser_action click。每次一个动作。
+                6. 元素不在视口时，用它的 scrollRef 查 scrollContainers，只在 canScrollUp/canScrollDown 为 true 时滚动；滚动后 observe。
+                7. missingRequired 或必填字段没值：每次最多问 3 项。用户回答 → update_career_profile → 重新 plan。
+                8. 汇报已填 / 仍空 / 需手填。停止。不要关用户还要看的弹窗，除非用户让关。
+
+                登录：没登录就提示用户先登。
+                """
+            ),
+            Skill(
+                name: "career-intake",
+                description: "用简历附件和问答把求职档案填满：先提取明确字段，再问空缺，用户每答一项就写入档案",
+                content: """
+                目标：把用户的求职档案补全。推理用用户登录配置的云端模型。禁止编造任何个人信息。
+
+                ## 有简历附件时
+                1. read_document 读附件（路径在用户消息的「附件文件路径」里）。
+                2. 只提取简历里**明确写着**的字段，组成 JSON，立刻 update_career_profile。不确定的不要写。
+                3. get_career_profile，看【待补全】。
+
+                ## 问答补全
+                - 每次最多问 3 个空缺，简短、一项一问清楚（例如「手机号是？」「现在在哪个城市？」「最高学历：学校、专业、起止年份」）。
+                - 用户回答后**立刻** update_career_profile，回复一句「已记住 xxx」，再问下一批。
+                - 用户说跳过 / 不清楚 / 先到这里：记下已有的，停止追问。
+                - 不要一次甩出十几个问题。
+
+                ## 写入规则
+                - 只写用户刚说的或简历里出现的。
+                - education/work/projects/skills 是整段替换：更新其中一项时，先 get_career_profile 带上已有条目再提交完整数组。
                 """
             ),
         ]
@@ -587,12 +731,17 @@ struct AgentView: View {
     @State private var showMenu = false
     @State private var showMCP = false
     @State private var showMemory = false
+    @State private var showCareer = false
     @State private var showBrowserChat = false
     @State private var showSkills = false
     @State private var showModels = false
     @State private var showOnboard = false
     @State private var showDiscover = false
     @State private var showDocPicker = false
+    @State private var showAttachMenu = false
+    @State private var showPhotoPicker = false
+    @State private var showCamera = false
+    @State private var photoItems: [PhotosPickerItem] = []
 
     var body: some View {
         NavigationStack {
@@ -618,6 +767,7 @@ struct AgentView: View {
                 SessionMenuSheet(
                     vm: model,
                     onMemory: { showMenu = false; showMemory = true },
+                    onCareer: { showMenu = false; showCareer = true },
                     onBrowser: { showMenu = false; showBrowserChat = true },
                     onMCP: { showMenu = false; showMCP = true },
                     onSkills: { showMenu = false; showSkills = true },
@@ -633,6 +783,14 @@ struct AgentView: View {
         }
         .sheet(isPresented: $showMemory) {
             if let model = vm.model { MemoryView(vm: model) }
+        }
+        .sheet(isPresented: $showCareer) {
+            if let model = vm.model {
+                CareerProfileView(vm: model, onKickoff: {
+                    showCareer = false
+                    DispatchQueue.main.async { model.send() }
+                })
+            }
         }
         .sheet(isPresented: $showMCP) {
             MCPConfigView { servers in
@@ -745,7 +903,7 @@ struct AgentView: View {
             Image(systemName: "bubble.left.and.text.bubble.right")
                 .font(.system(size: 44)).foregroundStyle(.secondary)
             Text("你好，我是 \(app.identity.agentName)").font(.title3.bold())
-            Text("试试：现在几点？算 (12+8)*3，或抓一个网址给我看看")
+            Text("试试：现在几点？或打开「求职档案」上传简历，让我帮你填申请表")
                 .font(.subheadline).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
         }
@@ -754,7 +912,6 @@ struct AgentView: View {
 
     private var inputBar: some View {
         VStack(spacing: 0) {
-            // 已选文件提示条
             if let fileName = vm.model?.pendingFileName {
                 HStack(spacing: 6) {
                     Image(systemName: "doc.fill").font(.caption).foregroundStyle(.blue)
@@ -773,11 +930,43 @@ struct AgentView: View {
                 .padding(.horizontal).padding(.top, 6)
             }
 
+            if let images = vm.model?.pendingImages, !images.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(images) { img in
+                            ZStack(alignment: .topTrailing) {
+                                ChatImageThumb(path: img.path)
+                                    .frame(width: 56, height: 56)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                Button {
+                                    vm.model?.pendingImages.removeAll { $0.id == img.id }
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.caption)
+                                        .foregroundStyle(.white)
+                                        .shadow(radius: 1)
+                                }
+                                .offset(x: 4, y: -4)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                }
+            }
+
             HStack(spacing: 8) {
-                Button { showDocPicker = true } label: {
+                Button { showAttachMenu = true } label: {
                     Image(systemName: "paperclip").font(.title3)
                 }
                 .disabled(vm.model?.isRunning ?? false)
+                .confirmationDialog("添加附件", isPresented: $showAttachMenu, titleVisibility: .visible) {
+                    Button("文件") { showDocPicker = true }
+                    Button("照片") { showPhotoPicker = true }
+                    if CameraImagePicker.isAvailable {
+                        Button("拍照") { showCamera = true }
+                    }
+                    Button("取消", role: .cancel) {}
+                }
 
                 TextField("和 \(app.identity.agentName) 说点什么…", text: Binding(
                     get: { vm.model?.input ?? "" },
@@ -794,39 +983,153 @@ struct AgentView: View {
                     Button { vm.model?.send() } label: {
                         Image(systemName: "arrow.up.circle.fill").font(.title2)
                     }
-                    .disabled((vm.model?.input.trimmingCharacters(in: .whitespaces).isEmpty ?? true)
-                              && vm.model?.pendingFilePath == nil)
+                    .disabled(sendDisabled)
                 }
             }
             .padding()
         }
         .background(.bar)
         .fileImporter(isPresented: $showDocPicker,
-                      allowedContentTypes: [.pdf, .plainText,
+                      allowedContentTypes: [.pdf, .plainText, .image, .jpeg, .png,
                                             .init(filenameExtension: "docx")!, .init(filenameExtension: "doc")!,
                                             .init(filenameExtension: "pptx")!, .init(filenameExtension: "ppt")!,
                                             .init(filenameExtension: "xlsx")!, .init(filenameExtension: "xls")!,
                                             .init(filenameExtension: "epub")!,
-                                            .init(filenameExtension: "csv")!, .init(filenameExtension: "rtf")!],
+                                            .init(filenameExtension: "csv")!, .init(filenameExtension: "rtf")!,
+                                            .init(filenameExtension: "heic")!],
                       allowsMultipleSelection: false) { result in
             if case .success(let urls) = result, let url = urls.first {
                 handlePickedFile(url)
             }
         }
+        .photosPicker(isPresented: $showPhotoPicker, selection: $photoItems, maxSelectionCount: 6, matching: .images)
+        .onChange(of: photoItems) { items in
+            guard !items.isEmpty else { return }
+            Task { await ingestPhotoItems(items) }
+        }
+        .fullScreenCover(isPresented: $showCamera) {
+            CameraImagePicker { path in
+                showCamera = false
+                if let path {
+                    vm.model?.pendingImages.append(
+                        .init(path: path, name: URL(fileURLWithPath: path).lastPathComponent)
+                    )
+                }
+            }
+            .ignoresSafeArea()
+        }
+    }
+
+    private var sendDisabled: Bool {
+        let emptyText = vm.model?.input.trimmingCharacters(in: .whitespaces).isEmpty ?? true
+        let noFile = vm.model?.pendingFilePath == nil
+        let noImg = vm.model?.pendingImages.isEmpty ?? true
+        return emptyText && noFile && noImg
+    }
+
+    private func ingestPhotoItems(_ items: [PhotosPickerItem]) async {
+        let paths = await PickedPhotoLoader.savePaths(from: items)
+        photoItems = []
+        vm.model?.pendingImages.append(contentsOf: paths.map {
+            .init(path: $0, name: URL(fileURLWithPath: $0).lastPathComponent)
+        })
     }
 
     private func handlePickedFile(_ url: URL) {
-        guard url.startAccessingSecurityScopedResource() else { return }
-        defer { url.stopAccessingSecurityScopedResource() }
-
-        let dest = FileManager.default.temporaryDirectory.appendingPathComponent(url.lastPathComponent)
-        try? FileManager.default.removeItem(at: dest)
-        try? FileManager.default.copyItem(at: url, to: dest)
-
-        vm.model?.pendingFilePath = dest.path
-        vm.model?.pendingFileName = url.lastPathComponent
+        let ext = url.pathExtension.lowercased()
+        let imageExts: Set<String> = ["jpg", "jpeg", "png", "heic", "heif", "webp", "gif"]
+        if imageExts.contains(ext) {
+            guard url.startAccessingSecurityScopedResource() else { return }
+            defer { url.stopAccessingSecurityScopedResource() }
+            if let data = try? Data(contentsOf: url),
+               let path = ImageAttachmentStore.savePickedImage(data: data) {
+                vm.model?.pendingImages.append(.init(path: path, name: url.lastPathComponent))
+            }
+            return
+        }
+        _ = vm.model?.importDocument(from: url)
     }
 }
+
+/// 相册挑图：用 Transferable 包一层，避免直接 load Data 在 iOS 16 上不稳定。
+struct PickedImageData: Transferable {
+    let data: Data
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(importedContentType: .image) { data in
+            PickedImageData(data: data)
+        }
+    }
+}
+
+enum PickedPhotoLoader {
+    static func savePaths(from items: [PhotosPickerItem]) async -> [String] {
+        var paths: [String] = []
+        for item in items {
+            guard let picked = try? await item.loadTransferable(type: PickedImageData.self),
+                  let path = ImageAttachmentStore.savePickedImage(data: picked.data) else { continue }
+            paths.append(path)
+        }
+        return paths
+    }
+}
+
+struct ChatImageThumb: View {
+    let path: String
+    var body: some View {
+        #if canImport(UIKit)
+        if let img = UIImage(contentsOfFile: path) {
+            Image(uiImage: img).resizable().scaledToFill()
+        } else {
+            Image(systemName: "photo").foregroundStyle(.secondary)
+        }
+        #else
+        Image(systemName: "photo").foregroundStyle(.secondary)
+        #endif
+    }
+}
+
+#if canImport(UIKit)
+struct CameraImagePicker: UIViewControllerRepresentable {
+    var onPicked: (String?) -> Void
+
+    static var isAvailable: Bool {
+        UIImagePickerController.isSourceTypeAvailable(.camera)
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(onPicked: onPicked) }
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = Self.isAvailable ? .camera : .photoLibrary
+        picker.delegate = context.coordinator
+        picker.allowsEditing = false
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIImagePickerController, context: Context) {}
+
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        let onPicked: (String?) -> Void
+        init(onPicked: @escaping (String?) -> Void) { self.onPicked = onPicked }
+
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            onPicked(nil)
+        }
+
+        func imagePickerController(
+            _ picker: UIImagePickerController,
+            didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
+        ) {
+            let image = (info[.originalImage] as? UIImage)
+            onPicked(image.flatMap { ImageAttachmentStore.saveJPEG(from: $0) })
+        }
+    }
+}
+#else
+enum CameraImagePicker {
+    static var isAvailable: Bool { false }
+}
+#endif
 
 
 /// 持有 AgentViewModel 的壳 —— 因为 VM 的初始化依赖 AppState（onAppear 才拿得到），
@@ -858,6 +1161,3 @@ final class AgentViewModelHolder: ObservableObject {
         }
     }
 }
-
-// MARK: - 气泡
-

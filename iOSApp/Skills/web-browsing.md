@@ -1,18 +1,22 @@
 ---
 name: web-browsing
-description: 当需要用内嵌浏览器操作网页（读正文、点击、填表、滚动、抓数据、在已登录站点操作）时加载。教你用 browser_eval / browser_wait 两个原语现写 JS 完成任务。
+description: 当需要用内嵌浏览器操作网页时加载。优先用结构化 observe/action，仅在读正文或调试时使用 browser_eval。
 ---
 
 # 内嵌浏览器操作手册
 
-你有两个浏览器原语工具，作用于**同一个带用户登录态的可见 WebView**（用户可能已在里面登录了微博/知乎/GitHub 等）：
+这些工具作用于**同一个带用户登录态的可见 WebView**：
 
+- `browser_observe()` —— 返回弹层、可操作元素 ref/方框、表单字段、滚动容器与方向
+- `browser_visual_observe()` —— DOM 看不到时才用的端侧 OCR/矩形方框兜底，原图不上传
+- `browser_action(action,target,value?,direction?,amount?)` —— 按 ref 做单步 click/type/select/scroll/focus
+- `browser_plan_career_form()` —— 用求职档案生成可追溯的字段映射计划
 - `browser_eval(js)` —— 执行 JavaScript 函数体，**可用 await**，用 `return` 返回结果（对象自动 JSON 化）
 - `browser_wait(selector?)` —— 轮询等待：传 CSS selector 等元素出现；不传等页面 readyState=complete
 
 ## 黄金法则（这是“准”的关键）
 
-**每次导航或点击后，先 `browser_wait` 再读取。** 页面渲染需要时间，直接读会读到空内容——这是最常见的失败原因。
+**Observe → 只做一个 Action → Wait → Observe 验证。** 自绘下拉、日期、抽屉和二级弹层绝不连续盲点。
 
 ## 常用套路（照着改选择器即可，不要套死模板，按实际 DOM 写）
 

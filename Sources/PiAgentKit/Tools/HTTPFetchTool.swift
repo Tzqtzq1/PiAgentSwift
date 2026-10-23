@@ -18,7 +18,7 @@ public struct HTTPFetchTool: Tool {
     }
 
     public let name = "fetch_url"
-    public let description = "抓取一个网页/接口 URL 的文本内容。当需要查询实时信息、读取网页或调用 HTTP 接口时使用。"
+    public let description = "抓取一个网页/接口 URL 的文本内容。当需要查询实时信息、读取网页或调用 HTTP 接口时使用。多个独立 URL 请在同一轮同时调用本工具，系统会并行抓取。"
     // 联网有隐私/安全影响，执行前询问用户。
     public var permission: ToolPermission { .ask }
     public var parametersSchema: JSONValue {

@@ -151,7 +151,9 @@ public actor LlamaClient: LLMClient {
         var s = "<|im_start|>system\n\(system)<|im_end|>\n"
         for m in messages {
             switch m.role {
-            case .user: s += "<|im_start|>user\n\(m.text)<|im_end|>\n"
+            case .user:
+                let extra = m.images.isEmpty ? "" : "\n[附图 ×\(m.images.count)]"
+                s += "<|im_start|>user\n\(m.text)\(extra)<|im_end|>\n"
             case .assistant:
                 let t = m.assistantText.isEmpty ? m.text : m.assistantText
                 if !t.isEmpty { s += "<|im_start|>assistant\n\(t)<|im_end|>\n" }

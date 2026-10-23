@@ -2,16 +2,16 @@ import Foundation
 
 /// Agent 循环 —— 整个 harness 的灵魂。
 ///
-/// 这是从 pi 的 `packages/agent/src/agent-loop.ts` 提炼出的最小核心。
-/// pi 的 runLoop 有 steering / follow-up / compaction / 并行工具等复杂特性，
-/// 这里只保留最本质的一条主线：
+/// 这是从 pi 的 `packages/agent/src/agent-loop.ts` 提炼出的最小核心：
 ///
 ///   1. 把用户消息加入上下文
 ///   2. 调模型，流式拿到一条 assistant 消息
 ///   3. 如果 assistant 发起了 tool call → 执行工具，把结果作为 toolResult 消息回喂
 ///   4. 回到第 2 步，直到 assistant 不再调工具（正常结束）
 ///
-/// 这就是所有 coding agent（Claude Code / pi / OpenCode）的共同骨架。
+/// 同一轮多个 tool call：权限仍按顺序问；只读工具用 TaskGroup 并行（对标 grok-build
+/// 的 `execute_tool_calls_batch`）。`exclusive` 工具（共享 WebView）单独串行，且保持
+/// 模型给出的相对顺序。
 public actor Agent {
     /// 权限询问回调：当工具需要 ask 时调用，返回 true=允许 / false=拒绝。
     public typealias PermissionHandler = @Sendable (_ toolName: String, _ args: [String: JSONValue]) async -> Bool
@@ -55,9 +55,10 @@ public actor Agent {
     @discardableResult
     public func run(
         userInput: String,
+        images: [ImageContent] = [],
         emit: @Sendable @escaping (AgentEvent) -> Void
     ) async -> [Message] {
-        let userMessage = Message.user(userInput)
+        let userMessage = Message.user(userInput, images: images)
         messages.append(userMessage)
 
         // 记忆压缩：对话过长时，把较早历史摘要化，防止 context 爆。
@@ -114,32 +115,12 @@ public actor Agent {
 
             // 被 token 上限截断时，参数可能不完整，全部失败回喂（对应 pi 的 failToolCallsFromTruncatedMessage）
             let truncated = assistant.stopReason == .length
-
-            var shouldTerminate = calls.count > 0
-            for call in calls {
-                emit(.toolExecutionStart(toolCallId: call.id, toolName: call.name, args: call.arguments))
-
-                let resultMessage: Message
-                if truncated {
-                    resultMessage = Self.errorToolResult(
-                        for: call,
-                        message: "工具未执行：模型输出被 token 上限截断，参数可能不完整，请用完整参数重新调用。"
-                    )
-                    shouldTerminate = false
-                } else {
-                    let (msg, term) = await executeTool(call)
-                    resultMessage = msg
-                    if !term { shouldTerminate = false }
-                }
-
-                emit(.toolExecutionEnd(
-                    toolCallId: call.id,
-                    toolName: call.name,
-                    result: resultMessage.text,
-                    isError: resultMessage.isError
-                ))
-
-                // --- 把 toolResult 回喂进上下文，模型下一轮就能看到 ---
+            let (resultMessages, shouldTerminate) = await executeToolBatch(
+                calls,
+                truncated: truncated,
+                emit: emit
+            )
+            for resultMessage in resultMessages {
                 messages.append(resultMessage)
                 newMessages.append(resultMessage)
                 emit(.messageStart(resultMessage))
@@ -160,25 +141,143 @@ public actor Agent {
         return newMessages
     }
 
-    /// 执行单个工具调用。对应 pi 的 prepareToolCall + executePreparedToolCall。
-    private func executeTool(_ call: ToolCall) async -> (Message, Bool) {
-        guard let tool = tools.first(where: { $0.name == call.name }) else {
-            return (Self.errorToolResult(for: call, message: "找不到工具：\(call.name)"), false)
+    private struct AuthorizedCall: Sendable {
+        let call: ToolCall
+        let tool: any Tool
+    }
+
+    /// 权限顺序问完后，把可并行的工具放进同一波 TaskGroup（对标 grok-build）。
+    /// 回喂顺序仍与模型给出的 tool_calls 一致。
+    private func executeToolBatch(
+        _ calls: [ToolCall],
+        truncated: Bool,
+        emit: @Sendable @escaping (AgentEvent) -> Void
+    ) async -> ([Message], Bool) {
+        var outcomes: [String: (Message, Bool)] = [:]
+
+        if truncated {
+            for call in calls {
+                emit(.toolExecutionStart(toolCallId: call.id, toolName: call.name, args: call.arguments))
+                let msg = Self.errorToolResult(
+                    for: call,
+                    message: "工具未执行：模型输出被 token 上限截断，参数可能不完整，请用完整参数重新调用。"
+                )
+                emit(.toolExecutionEnd(toolCallId: call.id, toolName: call.name, result: msg.text, isError: true))
+                outcomes[call.id] = (msg, false)
+            }
+            return (orderedMessages(calls, outcomes), false)
         }
 
-        // 权限闸门（对应 OpenCode 的 per-tool permission）
+        var pending: [AuthorizedCall] = []
+        for call in calls {
+            emit(.toolExecutionStart(toolCallId: call.id, toolName: call.name, args: call.arguments))
+            switch await authorize(call) {
+            case .failed(let msg):
+                emit(.toolExecutionEnd(toolCallId: call.id, toolName: call.name, result: msg.text, isError: true))
+                outcomes[call.id] = (msg, false)
+            case .ready(let tool):
+                pending.append(AuthorizedCall(call: call, tool: tool))
+            }
+        }
+
+        for wave in Self.groupedWaves(pending) {
+            let ran = await runWave(wave)
+            for (item, pair) in zip(wave, ran) {
+                let (msg, term) = pair
+                emit(.toolExecutionEnd(
+                    toolCallId: item.call.id,
+                    toolName: item.call.name,
+                    result: msg.text,
+                    isError: msg.isError
+                ))
+                outcomes[item.call.id] = (msg, term)
+            }
+        }
+
+        var shouldTerminate = !calls.isEmpty
+        let messages = calls.map { call -> Message in
+            let (msg, term) = outcomes[call.id] ?? (Self.errorToolResult(for: call, message: "工具未执行。"), false)
+            if !term { shouldTerminate = false }
+            return msg
+        }
+        return (messages, shouldTerminate)
+    }
+
+    private func orderedMessages(_ calls: [ToolCall], _ outcomes: [String: (Message, Bool)]) -> [Message] {
+        calls.map { outcomes[$0.id]?.0 ?? Self.errorToolResult(for: $0, message: "工具未执行。") }
+    }
+
+    /// 连续的非独占工具合成一波并行；独占工具各自一波、保持原顺序。
+    private static func groupedWaves(_ items: [AuthorizedCall]) -> [[AuthorizedCall]] {
+        var waves: [[AuthorizedCall]] = []
+        var parallel: [AuthorizedCall] = []
+        func flush() {
+            if !parallel.isEmpty {
+                waves.append(parallel)
+                parallel = []
+            }
+        }
+        for item in items {
+            if item.tool.exclusive {
+                flush()
+                waves.append([item])
+            } else {
+                parallel.append(item)
+            }
+        }
+        flush()
+        return waves
+    }
+
+    private func runWave(_ items: [AuthorizedCall]) async -> [(Message, Bool)] {
+        if items.count <= 1 {
+            guard let item = items.first else { return [] }
+            return [await Self.runTool(item.tool, call: item.call)]
+        }
+        var slots = Array<(Message, Bool)?>(repeating: nil, count: items.count)
+        await withTaskGroup(of: (Int, Message, Bool).self) { group in
+            for (index, item) in items.enumerated() {
+                let tool = item.tool
+                let call = item.call
+                group.addTask {
+                    let (msg, term) = await Self.runTool(tool, call: call)
+                    return (index, msg, term)
+                }
+            }
+            for await (index, msg, term) in group {
+                slots[index] = (msg, term)
+            }
+        }
+        return items.enumerated().map { i, item in
+            slots[i] ?? (Self.errorToolResult(for: item.call, message: "工具未执行。"), false)
+        }
+    }
+
+    private enum Authorization {
+        case ready(any Tool)
+        case failed(Message)
+    }
+
+    private func authorize(_ call: ToolCall) async -> Authorization {
+        guard let tool = tools.first(where: { $0.name == call.name }) else {
+            return .failed(Self.errorToolResult(for: call, message: "找不到工具：\(call.name)"))
+        }
         switch tool.permission {
         case .deny:
-            return (Self.errorToolResult(for: call, message: "工具「\(call.name)」被禁止使用。"), false)
+            return .failed(Self.errorToolResult(for: call, message: "工具「\(call.name)」被禁止使用。"))
         case .ask:
             let allowed = await permissionHandler?(call.name, call.arguments) ?? true
             if !allowed {
-                return (Self.errorToolResult(for: call, message: "用户拒绝了工具「\(call.name)」的执行。"), false)
+                return .failed(Self.errorToolResult(for: call, message: "用户拒绝了工具「\(call.name)」的执行。"))
             }
         case .allow:
             break
         }
+        return .ready(tool)
+    }
 
+    /// 不碰 Agent actor 状态，才能在 TaskGroup 里真正并行。
+    private static func runTool(_ tool: any Tool, call: ToolCall) async -> (Message, Bool) {
         do {
             let result = try await tool.execute(arguments: call.arguments)
             let msg = Message(

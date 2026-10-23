@@ -8,9 +8,9 @@ struct LoginView: View {
     @State private var userName = ""
     @State private var agentName = "Pi"
     @State private var persona = "一个专属的私人助理，简洁、可靠、会用工具办事。"
-    @State private var baseURL = "https://api.openai.com/v1"
+    @State private var baseURL = "https://api.deepseek.com/v1"
     @State private var apiKey = ""
-    @State private var model = "gpt-4o-mini"
+    @State private var model = "deepseek-chat"
 
     @State private var showAdvanced = false
 
@@ -53,10 +53,10 @@ struct LoginView: View {
 
                         DisclosureGroup("模型配置", isExpanded: $showAdvanced) {
                             VStack(spacing: 12) {
-                                field("Base URL", text: $baseURL, placeholder: "OpenAI 兼容端点", autoLower: true)
+                                field("Base URL", text: $baseURL, placeholder: "如 https://api.deepseek.com/v1", autoLower: true)
                                 secureField("API Key", text: $apiKey)
-                                field("Model", text: $model, placeholder: "如 gpt-4o-mini", autoLower: true)
-                                Text("支持 OpenAI / DeepSeek / Qwen / Kimi / 本地 Ollama 等任意 OpenAI 兼容后端。登录后可在会话面板切换端侧本地模型。")
+                                field("Model", text: $model, placeholder: "如 deepseek-chat", autoLower: true)
+                                Text("默认走 DeepSeek。也可改成 Qwen / Kimi / 本地 Ollama 等任意 OpenAI 兼容端点。登录后可在会话面板切换端侧本地模型。")
                                     .font(.caption2).foregroundStyle(.secondary)
                             }
                             .padding(.top, 8)

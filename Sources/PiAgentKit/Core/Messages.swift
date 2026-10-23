@@ -10,10 +10,32 @@ public enum Role: String, Codable, Sendable {
 }
 
 /// 助手消息里的一段内容。助手要么输出文本，要么发起一次工具调用。
-/// 对应 pi 的 content part（type: "text" | "toolCall"）。
+/// 用户消息还可以带本地图片（发给视觉模型）。
 public enum ContentPart: Sendable {
     case text(String)
     case toolCall(ToolCall)
+    case image(ImageContent)
+}
+
+/// 用户消息里的一张本地图片。发给云端时再编码成 data URL，会话里只存路径。
+public struct ImageContent: Sendable, Equatable {
+    public let path: String
+    public let mimeType: String
+
+    public init(path: String, mimeType: String = "image/jpeg") {
+        self.path = path
+        self.mimeType = mimeType
+    }
+
+    public static func mimeType(forPath path: String) -> String {
+        switch URL(fileURLWithPath: path).pathExtension.lowercased() {
+        case "png": return "image/png"
+        case "gif": return "image/gif"
+        case "webp": return "image/webp"
+        case "heic", "heif": return "image/heic"
+        default: return "image/jpeg"
+        }
+    }
 }
 
 /// 模型发起的一次工具调用请求。对应 pi 的 AgentToolCall。
@@ -74,7 +96,17 @@ public struct Message: Sendable, Identifiable {
 
     // 便捷构造
     public static func system(_ text: String) -> Message { Message(role: .system, text: text) }
-    public static func user(_ text: String) -> Message { Message(role: .user, text: text) }
+    public static func user(_ text: String, images: [ImageContent] = []) -> Message {
+        var parts: [ContentPart] = []
+        if !text.isEmpty { parts.append(.text(text)) }
+        parts.append(contentsOf: images.map { .image($0) })
+        return Message(role: .user, text: text, content: parts)
+    }
+
+    /// 用户消息里的本地图片。
+    public var images: [ImageContent] {
+        content.compactMap { if case .image(let img) = $0 { return img } else { return nil } }
+    }
 
     /// 从助手 content parts 中取出所有 tool call。对应 pi 的
     /// `message.content.filter(c => c.type === "toolCall")`。

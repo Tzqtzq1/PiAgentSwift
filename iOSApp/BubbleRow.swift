@@ -79,12 +79,27 @@ struct BubbleRow: View {
                 .background(background)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
         } else {
-            Text(bubble.text.isEmpty ? "…" : bubble.text)
-                .padding(10)
-                .background(background)
-                .foregroundStyle(bubble.role == .user ? .white : .primary)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .font(.body)
+            VStack(alignment: bubble.role == .user ? .trailing : .leading, spacing: 6) {
+                if !bubble.imagePaths.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(bubble.imagePaths, id: \.self) { path in
+                                ChatImageThumb(path: path)
+                                    .frame(width: 96, height: 96)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+                        }
+                    }
+                }
+                if !bubble.text.isEmpty || bubble.imagePaths.isEmpty {
+                    Text(bubble.text.isEmpty ? "…" : bubble.text)
+                        .padding(10)
+                        .background(background)
+                        .foregroundStyle(bubble.role == .user ? .white : .primary)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .font(.body)
+                }
+            }
         }
     }
 

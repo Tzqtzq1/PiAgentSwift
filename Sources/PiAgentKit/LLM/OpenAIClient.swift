@@ -126,7 +126,7 @@ public struct OpenAIClient: LLMClient {
             case .system:
                 apiMessages.append(["role": "system", "content": m.text])
             case .user:
-                apiMessages.append(["role": "user", "content": m.text])
+                apiMessages.append(Self.encodeUserMessage(m))
             case .assistant:
                 var msg: [String: Any] = ["role": "assistant"]
                 let textPart = m.assistantText
@@ -172,6 +172,29 @@ public struct OpenAIClient: LLMClient {
             body["tools"] = tools.map { $0.toOpenAISchema().toFoundationObject() }
         }
         return body
+    }
+
+    /// 纯文本仍发 string；带图则发 OpenAI/DeepSeek 视觉格式的 content 数组。
+    private static func encodeUserMessage(_ m: Message) -> [String: Any] {
+        let images = m.images
+        if images.isEmpty {
+            return ["role": "user", "content": m.text]
+        }
+        var parts: [[String: Any]] = []
+        if !m.text.isEmpty {
+            parts.append(["type": "text", "text": m.text])
+        }
+        for img in images {
+            guard let url = ImagePayload.dataURL(fromPath: img.path) else { continue }
+            parts.append([
+                "type": "image_url",
+                "image_url": ["url": url],
+            ])
+        }
+        if parts.isEmpty {
+            return ["role": "user", "content": m.text]
+        }
+        return ["role": "user", "content": parts]
     }
 
     // MARK: - 参数解析

@@ -23,6 +23,14 @@ public enum JSONValue: Sendable, Codable {
         if case .bool(let b) = self { return b }
         return nil
     }
+    public var arrayValue: [JSONValue]? {
+        if case .array(let a) = self { return a }
+        return nil
+    }
+    public var objectValue: [String: JSONValue]? {
+        if case .object(let o) = self { return o }
+        return nil
+    }
 
     // MARK: Codable
     public init(from decoder: Decoder) throws {

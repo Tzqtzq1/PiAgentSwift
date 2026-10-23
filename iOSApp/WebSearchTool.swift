@@ -5,14 +5,15 @@ import PiAgentKit
 import WebKit
 #endif
 
-/// 内嵌浏览器搜索工具（方案 C）。
+/// 网页搜索工具。
 ///
-/// 用 WKWebView 加载 DuckDuckGo 的精简 HTML 版搜索页（html.duckduckgo.com/html/），
-/// 注入 JS 抽出结果的「标题 + 链接 + 摘要」列表返回给模型。
-/// 与 WebBrowserTool 组合成闭环：先 web_search 拿到候选 URL，再 browse_page 深读某条。
+/// 两条路径：
+/// 1. **HTTP / API 模式**（默认）：`URLSession` 拉搜索页 HTML 再解析。不占 WebView，
+///    多个 `queries` 用 `TaskGroup` 并行。
+/// 2. **WebView 兜底**：HTTP 抽空或失败时，再用隐藏 WKWebView 渲染后跑 JS。
+///    `WebPageLoader` 是单例，兜底路径只能串行。
 ///
-/// 选 DuckDuckGo HTML 版的原因：它是服务端渲染的静态 HTML，结果结构稳定、无需登录、
-/// 反爬相对宽松，最适合在受限的 iOS WebView 里抽取。
+/// 拿到候选 URL 后，用 `fetch_url` 或 `browser_eval` 深读。
 struct WebSearchTool: Tool {
     private static let logger = Logger(
         subsystem: Bundle.main.bundleIdentifier ?? "PiAgent",
@@ -20,7 +21,11 @@ struct WebSearchTool: Tool {
     )
 
     let name = "web_search"
-    let description = "用内嵌浏览器搜索网页，返回结果的标题、链接和摘要列表。需要查最新/外部信息时先用它，再用 browse_page 深读。"
+    let description = """
+    搜索网页，返回结果的标题、链接和摘要。需要最新/外部信息时先用它，再用 fetch_url 或 browser_eval 深读。\
+    一次可传多个关键词（queries），会并行搜索后合并返回；只有一个词时也可传 query。\
+    多个独立搜索或读网页，请在同一轮同时调用 web_search / fetch_url，不要拆成多轮。
+    """
     var permission: ToolPermission { .ask }
 
     let maxResults: Int
@@ -30,56 +35,68 @@ struct WebSearchTool: Tool {
         .object([
             "type": .string("object"),
             "properties": .object([
+                "queries": .object([
+                    "type": .string("array"),
+                    "description": .string("要搜索的关键词列表，可一次传多个并行查询（最多 \(SERPSearch.maxQueries) 个）"),
+                    "items": .object(["type": .string("string")]),
+                ]),
                 "query": .object([
                     "type": .string("string"),
-                    "description": .string("搜索关键词"),
+                    "description": .string("单个搜索关键词（兼容旧调用；多个词请用 queries）"),
                 ]),
             ]),
-            "required": .array([.string("query")]),
+            "required": .array([.string("queries")]),
         ])
     }
 
     func execute(arguments: [String: JSONValue]) async throws -> ToolResult {
-        guard let query = arguments["query"]?.stringValue, !query.isEmpty else {
-            throw ToolError.missingArgument("query")
+        let queries = SERPSearch.collectQueries(from: arguments)
+        guard !queries.isEmpty else {
+            throw ToolError.missingArgument("queries")
         }
-        #if canImport(WebKit)
-        Self.logger.info("web_search 开始：查询长度 \(query.count) 字符，最多 \(maxResults) 条")
+        Self.logger.info("web_search 开始：\(queries.count) 个查询，每查询最多 \(self.maxResults) 条")
 
-        // 多引擎回退：先 DuckDuckGo（结果质量好但国内常访问不了），失败/空则退到百度（国内可访问）。
-        // 顺序尝试，任一拿到结果即返回。
+        var results = await SERPSearch.searchHTTP(queries: queries, maxResults: maxResults)
+
+        #if canImport(WebKit)
+        for i in results.indices where results[i].items.isEmpty {
+            let query = results[i].query
+            Self.logger.notice("web_search HTTP 无结果，WebView 兜底：\(query, privacy: .public)")
+            let fallback = await searchViaWebView(query: query)
+            if !fallback.items.isEmpty {
+                results[i] = fallback
+            } else if results[i].note == nil {
+                results[i] = SERPQueryResult(query: query, engine: "", items: [], note: fallback.note)
+            }
+        }
+        #endif
+
+        let text = SERPSearch.format(results)
+        let hits = results.filter { !$0.items.isEmpty }.count
+        Self.logger.info("web_search 完成：\(hits)/\(queries.count) 个查询有结果")
+        return ToolResult(text: text)
+    }
+
+    #if canImport(WebKit)
+    private func searchViaWebView(query: String) async -> SERPQueryResult {
         let engines = Self.engines(query: query, limit: maxResults)
-        var lastError: Error?
+        var lastNote: String?
         for engine in engines {
             do {
                 let json = try await WebPageLoader.shared.loadText(url: engine.url, js: engine.js, timeout: engine.timeout)
-                let items = Self.parse(json)
+                let items = Self.parseJSItems(json)
                 if !items.isEmpty {
-                    Self.logger.info("web_search 完成：\(engine.name) 返回 \(items.count) 条")
-                    let text = items.enumerated().map { i, it in
-                        "\(i + 1). \(it.title)\n   \(it.url)\n   \(it.snippet)"
-                    }.joined(separator: "\n\n")
-                    return ToolResult(text: "「\(query)」的搜索结果（来源：\(engine.name)）：\n\n\(text)")
+                    Self.logger.info("web_search WebView \(engine.name) 返回 \(items.count) 条")
+                    return SERPQueryResult(query: query, engine: engine.name, items: items)
                 }
-                Self.logger.notice("web_search \(engine.name) 无结果，尝试下一个引擎")
+                lastNote = "\(engine.name) 无结果"
+                Self.logger.notice("web_search WebView \(engine.name) 无结果，尝试下一个引擎")
             } catch {
-                lastError = error
-                Self.logger.error("web_search \(engine.name) 失败：\(error.localizedDescription, privacy: .public)，尝试下一个引擎")
+                lastNote = "\(engine.name)：\(error.localizedDescription)"
+                Self.logger.error("web_search WebView \(engine.name) 失败：\(error.localizedDescription, privacy: .public)")
             }
         }
-        // 所有引擎都失败/无结果
-        if let lastError { _ = lastError }
-        return ToolResult(text: "没有搜到「\(query)」的结果（外网引擎可能不可访问，已尝试国内源仍无结果）。")
-        #else
-        throw NSError(domain: "WebSearchTool", code: -1,
-            userInfo: [NSLocalizedDescriptionKey: "此平台无 WebKit，无法使用内嵌浏览器搜索。"])
-        #endif
-    }
-
-    private struct SearchItem: Decodable {
-        let title: String
-        let url: String
-        let snippet: String
+        return SERPQueryResult(query: query, engine: "", items: [], note: lastNote)
     }
 
     private struct Engine {
@@ -89,28 +106,30 @@ struct WebSearchTool: Tool {
         let timeout: TimeInterval
     }
 
-    /// 搜索引擎列表（按优先级）：DuckDuckGo → 百度。DDG 国内常被墙，百度兜底。
-    /// DDG 给短超时（8s），被墙时快速失败、尽快回退到百度，不让用户干等。
+    /// WebView 兜底引擎：DuckDuckGo → 必应 → 百度。DDG 短超时，被墙时尽快回退。
     private static func engines(query: String, limit: Int) -> [Engine] {
         var list: [Engine] = []
         var ddg = URLComponents(string: "https://html.duckduckgo.com/html/")!
         ddg.queryItems = [URLQueryItem(name: "q", value: query)]
         if let u = ddg.url { list.append(Engine(name: "DuckDuckGo", url: u, js: extractDDGJS(limit: limit), timeout: 8)) }
-        // 必应中国版：国内可直接访问，结果质量远好于百度（广告/营销号少），作为首选国内源
         var bing = URLComponents(string: "https://cn.bing.com/search")!
         bing.queryItems = [URLQueryItem(name: "q", value: query)]
         if let u = bing.url { list.append(Engine(name: "Bing", url: u, js: extractBingJS(limit: limit), timeout: 18)) }
-        // 百度：最后兜底
         var baidu = URLComponents(string: "https://www.baidu.com/s")!
         baidu.queryItems = [URLQueryItem(name: "wd", value: query)]
         if let u = baidu.url { list.append(Engine(name: "百度", url: u, js: extractBaiduJS(limit: limit), timeout: 20)) }
         return list
     }
 
-    private static func parse(_ json: String) -> [SearchItem] {
+    private static func parseJSItems(_ json: String) -> [SERPItem] {
+        struct Item: Decodable {
+            let title: String
+            let url: String
+            let snippet: String
+        }
         guard let data = json.data(using: .utf8),
-              let items = try? JSONDecoder().decode([SearchItem].self, from: data) else { return [] }
-        return items
+              let items = try? JSONDecoder().decode([Item].self, from: data) else { return [] }
+        return items.map { SERPItem(title: $0.title, url: $0.url, snippet: $0.snippet) }
     }
 
     /// 抽取必应结果。结果块 li.b_algo，标题在 h2 a（href 是真实 URL，不像百度是跳转包装），
@@ -189,4 +208,5 @@ struct WebSearchTool: Tool {
         })();
         """
     }
+    #endif
 }

@@ -66,7 +66,7 @@ struct SkillManagerView: View {
                 }
 
                 Section {
-                    Text("Skill 是给 agent 的「操作手册」。开启的 skill 会出现在 agent 的可用技能清单里，它按需加载使用。内置 skill（如 web-browsing）始终可用。")
+                    Text("Skill 是给 agent 的「操作手册」。开启的 skill 会出现在 agent 的可用技能清单里，它按需加载使用。内置 skill（web-browsing / job-apply / career-intake）始终可用。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }

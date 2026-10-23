@@ -121,20 +121,28 @@ private struct MessageDTO: Codable {
 }
 
 private struct ContentPartDTO: Codable {
-    let kind: String              // "text" | "toolCall"
+    let kind: String              // "text" | "toolCall" | "image"
     let text: String?
     let toolCallId: String?
     let toolName: String?
     let arguments: [String: JSONValue]?
+    let imagePath: String?
+    let imageMime: String?
 
     init(from part: ContentPart) {
         switch part {
         case .text(let t):
             kind = "text"; text = t
             toolCallId = nil; toolName = nil; arguments = nil
+            imagePath = nil; imageMime = nil
         case .toolCall(let tc):
             kind = "toolCall"; text = nil
             toolCallId = tc.id; toolName = tc.name; arguments = tc.arguments
+            imagePath = nil; imageMime = nil
+        case .image(let img):
+            kind = "image"; text = nil
+            toolCallId = nil; toolName = nil; arguments = nil
+            imagePath = img.path; imageMime = img.mimeType
         }
     }
 
@@ -145,6 +153,9 @@ private struct ContentPartDTO: Codable {
                 name: toolName ?? "",
                 arguments: arguments ?? [:]
             ))
+        }
+        if kind == "image" {
+            return .image(ImageContent(path: imagePath ?? "", mimeType: imageMime ?? "image/jpeg"))
         }
         return .text(text ?? "")
     }

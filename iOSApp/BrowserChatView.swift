@@ -26,6 +26,7 @@ struct BrowserChatView: View {
             // 底层：浏览器
             VStack(spacing: 0) {
                 addressBar
+                if browser.tabItems.count > 1 { tabStrip }
                 Divider()
                 if let err = browser.lastError { errorBar(err) }
                 WebViewContainer(webView: browser.webView)
@@ -47,12 +48,7 @@ struct BrowserChatView: View {
         .onAppear {
             addressText = browser.currentURL
             // 告诉 agent：现在处于浏览器模式，它看到的就是用户屏幕上这个页面
-            vm.extraContext = """
-
-            \n【浏览器模式】用户此刻正在内嵌浏览器里浏览网页。你的 browser_eval / browser_wait \
-            操作的就是用户屏幕上可见的**同一个页面**。当用户问“这页/当前页/这个网站”时，用 \
-            browser_eval 读取当前页面内容（不要用 web_search 另开搜索）。当前地址：\(browser.currentURL)
-            """
+            vm.extraContext = Self.browserContext(browser)
             // 若有待自动发送的指令（如从“发现·Boss”进来），页面就绪后自动发给 agent
             if let auto = vm.pendingAutoPrompt {
                 vm.pendingAutoPrompt = nil
@@ -67,6 +63,20 @@ struct BrowserChatView: View {
         }
         .onDisappear { vm.extraContext = "" }
         .onChange(of: browser.currentURL) { newValue in addressText = newValue }
+        .onChange(of: browser.activeTabId) { _ in
+            addressText = browser.currentURL
+            vm.extraContext = Self.browserContext(browser)
+        }
+    }
+
+    private static func browserContext(_ browser: SharedBrowser) -> String {
+        """
+
+        【浏览器模式】用户正在内嵌浏览器里。当前标签 \(browser.activeTabId) 地址：\(browser.currentURL)
+        标签：\(browser.tabSummaryJSON())
+        点投递若弹出新窗口，会自动变成 popup 标签，用 browser_tabs wait_popup / switch，不要在列表页 load。
+        填申请表：browser_plan_career_form → 批量填普通字段 → browser_observe 验证；自绘控件用 browser_action 单步操作。禁止点提交。
+        """
     }
 
     /// 最新一条 agent 回复（最后一个 assistant 气泡）。
@@ -87,12 +97,65 @@ struct BrowserChatView: View {
                 .onSubmit { browser.openSmart(addressText) }
             if browser.isLoading { ProgressView() }
             else { Button { browser.reload() } label: { Image(systemName: "arrow.clockwise") } }
+            Button {
+                guard !vm.isRunning else { return }
+                vm.input = AgentViewModel.applyCurrentPagePrompt
+                vm.send()
+            } label: {
+                Image(systemName: "square.and.pencil")
+            }
+            .disabled(vm.isRunning)
+            .accessibilityLabel("按求职档案填写当前页")
             // 桌面/移动模式切换（对标 Safari 的“请求桌面网站”）
             Button { browser.toggleDesktopMode() } label: {
                 Image(systemName: browser.desktopMode ? "desktopcomputer" : "iphone")
             }
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
+    }
+
+    private var tabStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(browser.tabItems) { tab in
+                    HStack(spacing: 4) {
+                        Button {
+                            _ = browser.selectTab(tab.id)
+                        } label: {
+                            Text(tabTitle(tab))
+                                .font(.caption.weight(tab.id == browser.activeTabId ? .semibold : .regular))
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.plain)
+                        if browser.tabItems.count > 1 {
+                            Button {
+                                _ = browser.closeTab(tab.id)
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(
+                        tab.id == browser.activeTabId
+                            ? Theme.primary.opacity(0.16)
+                            : Color(.systemGray6)
+                    )
+                    .clipShape(Capsule())
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+        }
+    }
+
+    private func tabTitle(_ tab: BrowserTabItem) -> String {
+        let raw = tab.title.isEmpty ? (tab.isPopup ? "投递" : "标签") : tab.title
+        return String(raw.prefix(12))
     }
 
     private func errorBar(_ err: String) -> some View {
@@ -227,6 +290,8 @@ struct BrowserChatView: View {
             vm.input = "请简要总结我们刚才这段对话的要点。"; vm.send()
         case "read":
             vm.input = "用 browser_eval 读取我当前正在看的这个网页的正文，并简要概括。"; vm.send()
+        case "apply":
+            vm.input = AgentViewModel.applyCurrentPagePrompt; vm.send()
         case "help":
             vm.appendAssistantNote("""
             可用命令：
@@ -234,6 +299,7 @@ struct BrowserChatView: View {
             /new — 开始新对话
             /summary — 总结当前对话
             /read — 读取并概括当前网页
+            /apply — 按求职档案填写当前申请页（弹窗/新标签一次填完，不提交）
             /help — 显示本帮助
             """)
         default:
@@ -242,10 +308,36 @@ struct BrowserChatView: View {
     }
 }
 
-/// 把 SharedBrowser 的 WKWebView 桥接进 SwiftUI，自动铺满容器（Auto Layout）。
+/// 把 SharedBrowser 的 WKWebView 桥接进 SwiftUI。切换标签时只换子视图，不销毁 WebView。
 struct WebViewContainer: UIViewRepresentable {
     let webView: WKWebView
-    func makeUIView(context: Context) -> WKWebView { webView }
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
+
+    func makeUIView(context: Context) -> BrowserHostView {
+        let host = BrowserHostView()
+        host.show(webView)
+        return host
+    }
+
+    func updateUIView(_ host: BrowserHostView, context: Context) {
+        host.show(webView)
+    }
+}
+
+final class BrowserHostView: UIView {
+    private weak var shown: WKWebView?
+
+    func show(_ webView: WKWebView) {
+        if shown === webView { return }
+        shown?.removeFromSuperview()
+        shown = webView
+        webView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(webView)
+        NSLayoutConstraint.activate([
+            webView.topAnchor.constraint(equalTo: topAnchor),
+            webView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            webView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            webView.trailingAnchor.constraint(equalTo: trailingAnchor),
+        ])
+    }
 }
 #endif

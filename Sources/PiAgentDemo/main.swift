@@ -37,7 +37,7 @@ struct Demo {
 
         let agent = Agent(
             llm: llm,
-            systemPrompt: "你是一个有用的助手。需要时调用工具，不要编造工具能给出的答案。",
+            systemPrompt: "你是一个有用的助手。需要时调用工具，不要编造工具能给出的答案。互相独立的查询请在同一轮一次发出多个工具调用，系统会并行执行。",
             tools: [CurrentTimeTool(), CalculatorTool(), HTTPFetchTool()]
         )
 

@@ -141,10 +141,91 @@ final class AgentLoopTests: XCTestCase {
         XCTAssertFalse(executedBox.fired, "被拒绝的工具不应真正执行")
         XCTAssertTrue(errText.contains("拒绝"), "应返回拒绝提示，实际：\(errText)")
     }
+
+    func testIndependentToolsRunInParallel() async {
+        let log = ConcurrentLog()
+        let delay: UInt64 = 180_000_000
+        let tools: [any Tool] = [
+            DelayTool(name: "slow_a", nanoseconds: delay, exclusive: false, log: log),
+            DelayTool(name: "slow_b", nanoseconds: delay, exclusive: false, log: log),
+        ]
+        let agent = Agent(llm: MultiCallLLM(names: ["slow_a", "slow_b"]), systemPrompt: "t", tools: tools)
+        let started = Date()
+        let messages = await agent.run(userInput: "go") { _ in }
+        let elapsed = Date().timeIntervalSince(started)
+        XCTAssertLessThan(elapsed, 0.42, "两工具应并行，总耗时应接近单次延迟而不是相加。实际 \(elapsed)s")
+
+        let events = log.snapshot
+        let aStart = events.firstIndex(of: "slow_a-start")
+        let bStart = events.firstIndex(of: "slow_b-start")
+        let aEnd = events.firstIndex(of: "slow_a-end")
+        let bEnd = events.firstIndex(of: "slow_b-end")
+        XCTAssertNotNil(aStart)
+        XCTAssertNotNil(bStart)
+        XCTAssertNotNil(aEnd)
+        XCTAssertNotNil(bEnd)
+        XCTAssertLessThan(aStart!, aEnd!)
+        XCTAssertLessThan(bStart!, bEnd!)
+        XCTAssertLessThan(aStart!, bEnd!, "a 应在 b 结束前已启动（有重叠）")
+        XCTAssertLessThan(bStart!, aEnd!, "b 应在 a 结束前已启动（有重叠）")
+
+        let results = messages.filter { $0.role == .toolResult }.map(\.text)
+        XCTAssertEqual(results, ["slow_a", "slow_b"], "回喂顺序应与 tool_calls 一致")
+    }
+
+    func testExclusiveToolsStaySerial() async {
+        let log = ConcurrentLog()
+        let delay: UInt64 = 80_000_000
+        let tools: [any Tool] = [
+            DelayTool(name: "ex_a", nanoseconds: delay, exclusive: true, log: log),
+            DelayTool(name: "ex_b", nanoseconds: delay, exclusive: true, log: log),
+        ]
+        let agent = Agent(llm: MultiCallLLM(names: ["ex_a", "ex_b"]), systemPrompt: "t", tools: tools)
+        await agent.run(userInput: "go") { _ in }
+        XCTAssertEqual(log.snapshot, ["ex_a-start", "ex_a-end", "ex_b-start", "ex_b-end"])
+    }
 }
 
 final class ExecFlag: @unchecked Sendable {
     private let lock = NSLock()
     private(set) var fired = false
     func fire() { lock.lock(); fired = true; lock.unlock() }
+}
+
+final class ConcurrentLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [String] = []
+    func append(_ s: String) { lock.lock(); items.append(s); lock.unlock() }
+    var snapshot: [String] { lock.lock(); defer { lock.unlock() }; return items }
+}
+
+struct DelayTool: Tool {
+    let name: String
+    let nanoseconds: UInt64
+    let exclusive: Bool
+    let log: ConcurrentLog
+    var description: String { name }
+    var parametersSchema: JSONValue { .object(["type": .string("object")]) }
+    func execute(arguments: [String: JSONValue]) async throws -> ToolResult {
+        log.append("\(name)-start")
+        try await Task.sleep(nanoseconds: nanoseconds)
+        log.append("\(name)-end")
+        return ToolResult(text: name)
+    }
+}
+
+final class MultiCallLLM: LLMClient {
+    let names: [String]
+    let c = MockLLM.Counter()
+    init(names: [String]) { self.names = names }
+    func stream(systemPrompt: String, messages: [Message], tools: [any Tool],
+                onTextDelta: @Sendable (String) -> Void) async throws -> Message {
+        if c.next() == 1 {
+            let parts = names.enumerated().map { i, n in
+                ContentPart.toolCall(ToolCall(id: "c\(i)", name: n, arguments: [:]))
+            }
+            return Message(role: .assistant, content: parts, stopReason: .toolCalls)
+        }
+        return Message(role: .assistant, content: [.text("done")], stopReason: .endTurn)
+    }
 }

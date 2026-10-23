@@ -10,6 +10,7 @@ struct SessionMenuSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     let onMemory: () -> Void
+    let onCareer: () -> Void
     let onBrowser: () -> Void
     let onMCP: () -> Void
     let onSkills: () -> Void
@@ -81,6 +82,7 @@ struct SessionMenuSheet: View {
     private var quickActions: some View {
         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
             actionCard("查看记忆", "brain.head.profile", Theme.primary, onMemory)
+            actionCard("求职档案", "briefcase.fill", Theme.accent, onCareer)
             actionCard("发现热点", "sparkles.tv", Theme.secondary, onDiscover)
             actionCard("了解我", "person.text.rectangle", Theme.accent, onOnboard)
             actionCard("浏览器模式", "safari", Theme.secondary, onBrowser)

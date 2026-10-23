@@ -1,21 +1,28 @@
 import Foundation
 import OSLog
+#if canImport(UIKit)
+import UIKit
+#endif
 #if canImport(WebKit)
 import WebKit
 #endif
+#if canImport(Vision)
+import Vision
+#endif
 
-/// 共享浏览器内核（方案 A+B 的底座）。
+/// 浏览器标签（UI 用）。WKWebView 本身放在 SharedBrowser 的私有表里。
+struct BrowserTabItem: Identifiable, Equatable {
+    let id: String
+    var title: String
+    var url: String
+    var isPopup: Bool
+    var openerId: String?
+}
+
+/// 共享浏览器内核。
 ///
-/// 一个进程级单例 WKWebView，同时被两方使用：
-///   - UI（BrowserView）显示出来，让**用户亲自登录**、观察 agent 操作
-///   - agent（browser_eval / browser_wait 工具）在**同一个带登录态的 WebView** 上执行 JS
-///
-/// 关键设计（对标 web-access 的“准且快”）：
-///   1. 持久化 WKWebsiteDataStore(.default) → cookie/登录态跨会话保留（解决反爬/登录墙）
-///   2. evalAsync 用 callAsyncJavaScript → **JS 里能 await**，可等异步渲染（web-access 的 awaitPromise 等价物）
-///   3. waitFor 轮询 readyState/元素出现 → 就绪即返回、不瞎等（web-access 的 waitForLoad 等价物）
-///
-/// 这三点正是之前“找不到位置、效果差”的根因修复。引擎仍是系统 WKWebView（iOS 唯一合规选择）。
+/// 多 tab：列表页和新弹出的投递窗各占一个 WKWebView，共享 Cookie。
+/// 填表：observe 给可操作元素和滚动容器打 ref，受控 action 执行操作并验证页面变化。
 #if canImport(WebKit)
 @MainActor
 final class SharedBrowser: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate {
@@ -26,34 +33,30 @@ final class SharedBrowser: NSObject, ObservableObject, WKNavigationDelegate, WKU
         category: "SharedBrowser"
     )
 
-    /// 供 UI 和 agent 共用的同一个 WebView。持久化 data store 保留登录态。
-    let webView: WKWebView
+    /// 当前活动 tab 的 WebView（UI / eval 都打在这上面）。
+    var webView: WKWebView { views[activeTabId] ?? views.values.first! }
 
-    /// 供 UI 观察的当前地址（地址栏用）。
+    @Published private(set) var tabItems: [BrowserTabItem] = []
+    @Published private(set) var activeTabId: String = ""
     @Published var currentURL: String = ""
     @Published var isLoading: Bool = false
-    /// 最近一次加载错误（nil = 无错），供 UI 显示失败提示 + 重试。
     @Published var lastError: String?
-    /// 桌面模式开关（true = 用桌面 UA，网站给网页版；false = 移动版）。
     @Published var desktopMode: Bool = false
-    /// 最近一次尝试的地址，供重试。
     private var lastURL: URL?
 
-    /// Boss 会话缓存：记住已搜的关键词与时间，避免每次点都重新搜索（慢）。
+    private var views: [String: WKWebView] = [:]
+    private var tabCounter = 0
+    private static let maxTabs = 8
+
     private var bossKeyword: String?
     private var bossSearchedAt: Date?
-    /// 岗位数据保鲜时长：超过则认为过时，下次进入重新搜最新岗位。
-    private static let bossFreshness: TimeInterval = 600   // 10 分钟
+    private static let bossFreshness: TimeInterval = 600
 
-    /// 打开 Boss 搜索页。若同一关键词且未过期，直接复用当前页（不重新导航）。
-    /// 返回 true = 这次真的发起了新搜索（外层据此决定是否触发 agent 分析）。
     @discardableResult
     func openBossSearch(url: String, keyword: String) -> Bool {
         let fresh = bossKeyword == keyword
         let recent = (bossSearchedAt.map { Date().timeIntervalSince($0) < Self.bossFreshness }) ?? false
-        if fresh && recent {
-            return false   // 复用已有结果，秒开
-        }
+        if fresh && recent { return false }
         bossKeyword = keyword
         bossSearchedAt = Date()
         openSmart(url)
@@ -63,52 +66,143 @@ final class SharedBrowser: NSObject, ObservableObject, WKNavigationDelegate, WKU
     private static let mobileUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
     private static let desktopUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
 
-    /// 切换桌面/移动模式：对标 Safari 的“请求桌面网站”。
-    /// 关键：不能只换 UA——那样网站发桌面版页面，但 WebView 视口仍是手机宽度，
-    /// 页面被压缩渲染，点击坐标就对不上。必须同时切布局视口，这由
-    /// decidePolicyFor…preferences 里的 preferredContentMode 负责（见下方 delegate）。
-    func toggleDesktopMode() {
-        setDesktopMode(!desktopMode)
-    }
+    func toggleDesktopMode() { setDesktopMode(!desktopMode) }
 
-    /// 显式设桌面/移动模式（引导流程强制用桌面版：内容更全、DOM 更稳）。
     func setDesktopMode(_ on: Bool) {
         guard on != desktopMode else { return }
         desktopMode = on
-        webView.customUserAgent = on ? Self.desktopUA : Self.mobileUA
+        let ua = on ? Self.desktopUA : Self.mobileUA
+        for wv in views.values { wv.customUserAgent = ua }
         webView.reloadFromOrigin()
     }
 
     private var navContinuation: CheckedContinuation<Void, Error>?
     private var navTimeoutTask: Task<Void, Never>?
-    /// 本次导航是否已提交（收到服务器响应、开始渲染）。SPA/长连接站点常“永不 didFinish”，
-    /// 只要已提交就说明页面在渲染了，超时应按成功处理，而非报错。
     private var navCommitted = false
+    private weak var loadingWebView: WKWebView?
 
     private override init() {
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .default()        // 持久化 → 保留 cookie/登录态
-        config.defaultWebpagePreferences.allowsContentJavaScript = true
-        let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: config)
-        // 用移动端 UA，拿到移动版页面（DOM 更简单、更适合抽取）
-        wv.customUserAgent = Self.mobileUA
-        self.webView = wv
         super.init()
-        wv.navigationDelegate = self
-        wv.uiDelegate = self        // 处理 target="_blank" 开新窗口的链接
+        let id = newTabId()
+        let wv = Self.makeWebView(configuration: nil)
+        views[id] = wv
+        tabItems = [BrowserTabItem(id: id, title: "标签", url: "", isPopup: false)]
+        activeTabId = id
+        attach(wv)
+    }
+
+    private func newTabId() -> String {
+        tabCounter += 1
+        return "t\(tabCounter)"
+    }
+
+    private static func makeWebView(configuration: WKWebViewConfiguration?) -> WKWebView {
+        let config: WKWebViewConfiguration
+        if let configuration {
+            config = configuration
+        } else {
+            config = WKWebViewConfiguration()
+            config.websiteDataStore = .default()
+            config.defaultWebpagePreferences.allowsContentJavaScript = true
+        }
+        let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: config)
         #if DEBUG
         if #available(iOS 16.4, macOS 13.3, *) { wv.isInspectable = true }
         #endif
+        return wv
+    }
+
+    private func attach(_ wv: WKWebView) {
+        wv.navigationDelegate = self
+        wv.uiDelegate = self
+        wv.customUserAgent = desktopMode ? Self.desktopUA : Self.mobileUA
+    }
+
+    // MARK: - Tabs
+
+    @discardableResult
+    func selectTab(_ id: String) -> Bool {
+        guard views[id] != nil else { return false }
+        activeTabId = id
+        syncChrome()
+        return true
+    }
+
+    @discardableResult
+    func closeTab(_ id: String) -> Bool {
+        guard tabItems.count > 1, let idx = tabItems.firstIndex(where: { $0.id == id }) else { return false }
+        let closing = tabItems[idx]
+        tabItems.remove(at: idx)
+        let doomed = views.removeValue(forKey: id)
+        doomed?.navigationDelegate = nil
+        doomed?.uiDelegate = nil
+        doomed?.stopLoading()
+        if activeTabId == id {
+            let fallback = closing.openerId.flatMap { oid in tabItems.contains(where: { $0.id == oid }) ? oid : nil }
+                ?? tabItems.last?.id
+            if let fallback { _ = selectTab(fallback) }
+        }
+        return true
+    }
+
+    func tabSummaryJSON() -> String {
+        let rows: [[String: Any]] = tabItems.map {
+            [
+                "id": $0.id,
+                "title": $0.title,
+                "url": $0.url,
+                "popup": $0.isPopup,
+                "active": $0.id == activeTabId,
+            ]
+        }
+        guard JSONSerialization.isValidJSONObject(rows),
+              let data = try? JSONSerialization.data(withJSONObject: rows),
+              let s = String(data: data, encoding: .utf8) else { return "[]" }
+        return s
+    }
+
+    private func addTab(_ wv: WKWebView, isPopup: Bool, openerId: String?) -> String {
+        if tabItems.count >= Self.maxTabs {
+            if let oldestPopup = tabItems.first(where: { $0.isPopup && $0.id != activeTabId }) {
+                _ = closeTab(oldestPopup.id)
+            }
+        }
+        let id = newTabId()
+        attach(wv)
+        views[id] = wv
+        tabItems.append(BrowserTabItem(
+            id: id,
+            title: isPopup ? "投递" : "标签",
+            url: wv.url?.absoluteString ?? "",
+            isPopup: isPopup,
+            openerId: openerId
+        ))
+        return id
+    }
+
+    private func tabId(of webView: WKWebView) -> String? {
+        views.first(where: { $0.value === webView })?.key
+    }
+
+    private func refreshTabMeta(_ wv: WKWebView) {
+        guard let id = tabId(of: wv), let idx = tabItems.firstIndex(where: { $0.id == id }) else { return }
+        let title = wv.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        tabItems[idx].url = wv.url?.absoluteString ?? tabItems[idx].url
+        if !title.isEmpty { tabItems[idx].title = title }
+        if id == activeTabId {
+            currentURL = tabItems[idx].url
+        }
+    }
+
+    private func syncChrome() {
+        currentURL = webView.url?.absoluteString ?? currentURL
+        isLoading = webView.isLoading
     }
 
     // MARK: 导航
 
-    /// 打开 URL，等主导航完成（readyState 由 waitFor 进一步保证）。
-    /// 健壮性：加载前先停掉正在进行的导航（防单例 WebView 并发冲突）；
-    /// 遇 -1005（连接丢失，真机常见偶发）自动重试一次。
     func load(_ url: URL, timeout: TimeInterval = 25) async throws {
         Self.logger.info("load：\(url.absoluteString, privacy: .public)")
-        // 停掉上一次可能还在进行的导航，清掉悬空的 continuation，避免冲突
         if navContinuation != nil {
             webView.stopLoading()
             finishNav(BrowserError.superseded)
@@ -116,7 +210,6 @@ final class SharedBrowser: NSObject, ObservableObject, WKNavigationDelegate, WKU
         do {
             try await loadOnce(url, timeout: timeout)
         } catch let e as NSError where e.code == NSURLErrorNetworkConnectionLost || e.code == NSURLErrorNotConnectedToInternet {
-            // -1005/-1009 偶发，重试一次
             Self.logger.notice("load 遇到 \(e.code)，重试一次")
             try await Task.sleep(nanoseconds: 400_000_000)
             try await loadOnce(url, timeout: timeout)
@@ -127,11 +220,11 @@ final class SharedBrowser: NSObject, ObservableObject, WKNavigationDelegate, WKU
         isLoading = true
         defer { isLoading = false }
         navCommitted = false
+        loadingWebView = webView
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             navContinuation = cont
             navTimeoutTask = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
-                // 超时：若页面已提交（SPA 在渲染），按成功返回；否则才算超时失败。
                 if self?.navCommitted == true { self?.finishNav(nil) }
                 else { self?.finishNav(BrowserError.timeout) }
             }
@@ -139,8 +232,6 @@ final class SharedBrowser: NSObject, ObservableObject, WKNavigationDelegate, WKU
         }
     }
 
-    /// 智能地址栏：像网址就直接开，否则用 DuckDuckGo 搜索（对标 Chrome/Safari 的地址栏）。
-    /// 失败写入 lastError，供 UI 显示 + 重试。
     func openSmart(_ input: String) {
         let s = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return }
@@ -148,7 +239,6 @@ final class SharedBrowser: NSObject, ObservableObject, WKNavigationDelegate, WKU
         if Self.looksLikeURL(s) {
             url = URL(string: s.contains("://") ? s : "https://\(s)")
         } else {
-            // 普通词 → 百度搜索（国内网络可稳定访问；DuckDuckGo/Google 在大陆被墙会 -1005）
             var c = URLComponents(string: "https://www.baidu.com/s")!
             c.queryItems = [URLQueryItem(name: "wd", value: s)]
             url = c.url
@@ -166,7 +256,6 @@ final class SharedBrowser: NSObject, ObservableObject, WKNavigationDelegate, WKU
         }
     }
 
-    /// 重试上一次地址（失败提示的“重试”按钮用）。
     func retryLast() {
         guard let url = lastURL else { return }
         Task {
@@ -175,11 +264,9 @@ final class SharedBrowser: NSObject, ObservableObject, WKNavigationDelegate, WKU
         }
     }
 
-    /// 判断输入像不像网址：含协议、或含点且无空格（domain.tld）。
     static func looksLikeURL(_ s: String) -> Bool {
         if s.hasPrefix("http://") || s.hasPrefix("https://") { return true }
         if s.contains(" ") { return false }
-        // 含点且点后有内容，像 baidu.com / a.cn
         if let dot = s.firstIndex(of: "."), s.index(after: dot) != s.endIndex { return true }
         return false
     }
@@ -190,15 +277,14 @@ final class SharedBrowser: NSObject, ObservableObject, WKNavigationDelegate, WKU
     var canGoBack: Bool { webView.canGoBack }
     var canGoForward: Bool { webView.canGoForward }
 
-    // MARK: eval —— 支持 async/await 的 JS 执行（web-access awaitPromise 等价物）
+    // MARK: eval / wait
 
-    /// 执行 JS（可含 await）。返回可序列化结果转成的字符串。
-    /// 用 callAsyncJavaScript：body 里能写 `await ...`，这是 evaluateJavaScript 做不到的。
     func evalAsync(_ js: String, timeout: TimeInterval = 20) async throws -> String {
-        let wrapped = "\(js)"   // 调用方传的就是函数体，可含 return / await
+        let wrapped = "\(js)"
+        let target = webView
         let result = try await withThrowingTaskGroup(of: Any?.self) { group -> Any? in
             group.addTask { @MainActor in
-                try await self.webView.callAsyncJavaScript(
+                try await target.callAsyncJavaScript(
                     wrapped, arguments: [:], contentWorld: .defaultClient)
             }
             group.addTask {
@@ -212,12 +298,6 @@ final class SharedBrowser: NSObject, ObservableObject, WKNavigationDelegate, WKU
         return Self.stringify(result)
     }
 
-    // MARK: waitFor —— 轮询等待就绪/元素出现（web-access waitForLoad 等价物）
-
-    /// 轮询直到条件满足或超时。
-    /// - selector 为 nil：等 document.readyState === 'complete'
-    /// - selector 非 nil：等该 CSS 选择器能选到元素
-    /// 返回是否满足（false = 超时）。
     func waitFor(selector: String?, timeout: TimeInterval = 15, interval: TimeInterval = 0.4) async -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         let condition: String
@@ -226,8 +306,9 @@ final class SharedBrowser: NSObject, ObservableObject, WKNavigationDelegate, WKU
         } else {
             condition = "document.readyState === 'complete'"
         }
+        let target = webView
         while Date() < deadline {
-            if let v = try? await webView.evaluateJavaScript(condition), (v as? Bool) == true {
+            if let v = try? await target.evaluateJavaScript(condition), (v as? Bool) == true {
                 return true
             }
             try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
@@ -235,14 +316,145 @@ final class SharedBrowser: NSObject, ObservableObject, WKNavigationDelegate, WKU
         return false
     }
 
+    // MARK: observe / action / fill_form（对标 browser computer-use）
+
+    /// 抽出当前页的可操作元素、方框、弹层与滚动容器。
+    func observePage() async throws -> String {
+        try await evalAsync(Self.observeJS)
+    }
+
+    /// 旧工具兼容：返回的 JSON 仍然包含 fields。
+    func snapshotForms() async throws -> String {
+        try await observePage()
+    }
+
+    /// 执行一个受控浏览器动作，不允许点击提交/投递类按钮。
+    func performAction(actionJSON: String) async throws -> String {
+        let js = """
+        const command = \(actionJSON);
+        \(Self.actionJS)
+        """
+        return try await evalAsync(js)
+    }
+
+    /// 端侧视觉观察：WKWebView 截图只在设备上做 OCR/矩形检测，不把原图传给模型。
+    func visualObserve() async throws -> String {
+        #if canImport(Vision)
+        _ = try await observePage() // 先为 DOM 元素绑定 eN，便于视觉点位反查。
+        let config = WKSnapshotConfiguration()
+        config.rect = webView.bounds
+        let image: UIImage = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<UIImage, Error>) in
+            webView.takeSnapshot(with: config) { image, error in
+                if let error { continuation.resume(throwing: error) }
+                else if let image { continuation.resume(returning: image) }
+                else { continuation.resume(throwing: BrowserError.snapshotFailed) }
+            }
+        }
+        guard let cgImage = image.cgImage else { throw BrowserError.snapshotFailed }
+        let width = CGFloat(cgImage.width) / image.scale
+        let height = CGFloat(cgImage.height) / image.scale
+        let visualJSON: String = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String, Error>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    let textRequest = VNRecognizeTextRequest()
+                    textRequest.recognitionLevel = .fast
+                    textRequest.usesLanguageCorrection = false
+                    textRequest.recognitionLanguages = ["zh-Hans", "en-US"]
+
+                    let rectangleRequest = VNDetectRectanglesRequest()
+                    rectangleRequest.maximumObservations = 40
+                    rectangleRequest.minimumConfidence = 0.6
+                    rectangleRequest.minimumAspectRatio = 0.05
+
+                    let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+                    try handler.perform([textRequest, rectangleRequest])
+
+                    func redacted(_ text: String) -> String {
+                        var value = text
+                        let patterns = [
+                            #"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}"#,
+                            #"(?<!\d)1[3-9]\d{9}(?!\d)"#,
+                            #"(?<!\d)\d{17}[0-9Xx](?!\d)"#,
+                        ]
+                        for pattern in patterns {
+                            value = value.replacingOccurrences(of: pattern, with: "<redacted>", options: [.regularExpression, .caseInsensitive])
+                        }
+                        return value
+                    }
+                    func box(_ normalized: CGRect) -> [String: Int] {
+                        [
+                            "x": Int(normalized.minX * width),
+                            "y": Int((1 - normalized.maxY) * height),
+                            "width": Int(normalized.width * width),
+                            "height": Int(normalized.height * height),
+                        ]
+                    }
+                    let texts: [[String: Any]] = (textRequest.results ?? []).prefix(100).compactMap { item in
+                        guard let candidate = item.topCandidates(1).first else { return nil }
+                        return ["text": redacted(candidate.string), "confidence": Double(candidate.confidence), "bbox": box(item.boundingBox)]
+                    }
+                    let rectangles: [[String: Any]] = (rectangleRequest.results ?? []).prefix(40).map { item in
+                        ["confidence": Double(item.confidence), "bbox": box(item.boundingBox)]
+                    }
+                    let payload: [String: Any] = [
+                        "viewport": ["width": Int(width), "height": Int(height)],
+                        "ocr": texts,
+                        "rectangles": rectangles,
+                        "privacy": "raw screenshot stayed on device; only OCR text and boxes are returned",
+                    ]
+                    let data = try JSONSerialization.data(withJSONObject: payload)
+                    continuation.resume(returning: String(data: data, encoding: .utf8) ?? "{}")
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+        let bindJS = """
+        const visual = \(visualJSON);
+        for (const group of [visual.ocr || [], visual.rectangles || []]) {
+          for (const item of group) {
+            const b=item.bbox||{}, x=b.x+b.width/2, y=b.y+b.height/2;
+            const el=document.elementFromPoint(x,y);
+            if(el){ item.domRef=el.closest('[data-pi-ref]')?.getAttribute('data-pi-ref')||null; }
+          }
+        }
+        return JSON.stringify(visual);
+        """
+        return try await evalAsync(bindJS)
+        #else
+        throw BrowserError.visionUnavailable
+        #endif
+    }
+
+    /// 按 snapshot 的 eN / CSS / label 一次填多个字段。
+    func fillForm(fieldsJSON: String) async throws -> String {
+        let js = """
+        const fields = \(fieldsJSON);
+        \(Self.fillFormJS)
+        """
+        return try await evalAsync(js)
+    }
+
+    /// 点完「投递」后：等新 popup tab 或当前页出现弹层。
+    func waitForApplySurface(timeout: TimeInterval = 8) async -> String {
+        let deadline = Date().addingTimeInterval(timeout)
+        let origin = activeTabId
+        while Date() < deadline {
+            if let popup = tabItems.last(where: { $0.isPopup && $0.id != origin }) {
+                _ = selectTab(popup.id)
+                _ = await waitFor(selector: nil, timeout: 4)
+                return "popup:\(popup.id)"
+            }
+            if let hit = try? await evalAsync(Self.dialogPresentJS), hit == "true" {
+                return "modal"
+            }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
+        return "none"
+    }
+
     // MARK: WKNavigationDelegate
 
-    /// 拦截所有非 http/https 的导航：这些 `xxx://`（bilibili://、weixin:// 等）是想拉起
-    /// 外部 App 的 scheme。全部 cancel，把用户留在 App 内浏览器，绝不跳出去。
-    ///
-    /// 同时在这里设 preferredContentMode：这是 Safari「请求桌面网站」背后的官方 API，
-    /// 桌面模式下让 WebKit 用桌面**布局视口**（980pt 宽），而不只是换 UA——
-    /// 否则页面按桌面宽度排版却被压进手机窄屏，触摸坐标就和元素对不上。
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  preferences: WKWebpagePreferences,
                  decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
@@ -257,32 +469,45 @@ final class SharedBrowser: NSObject, ObservableObject, WKNavigationDelegate, WKU
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        navCommitted = true
-        currentURL = webView.url?.absoluteString ?? currentURL
+        if webView === loadingWebView { navCommitted = true }
+        refreshTabMeta(webView)
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        currentURL = webView.url?.absoluteString ?? currentURL
-        finishNav(nil)
+        refreshTabMeta(webView)
+        if webView === loadingWebView { finishNav(nil) }
     }
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { finishNav(error) }
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { finishNav(error) }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        refreshTabMeta(webView)
+        if webView === loadingWebView { finishNav(error) }
+    }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if webView === loadingWebView { finishNav(error) }
+    }
 
-    // MARK: WKUIDelegate
+    // MARK: WKUIDelegate — 新窗口变成新 tab，不覆盖列表页
 
-    /// 处理 target="_blank" 之类要“开新标签页/新窗口”的链接（如 B 站搜索结果的帖子链接）。
-    /// WKWebView 默认对这种请求返回 nil → 直接丢弃，表现为“点了没反应”。
-    /// 这里把它在**当前 WebView** 里加载（等价于 Safari 单窗口打开），返回 nil 不新建 WebView。
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction,
                  windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let url = navigationAction.request.url {
-            webView.load(URLRequest(url: url))
+        let opener = tabId(of: webView)
+        let popup = WKWebView(frame: webView.bounds, configuration: configuration)
+        #if DEBUG
+        if #available(iOS 16.4, macOS 13.3, *) { popup.isInspectable = true }
+        #endif
+        let id = addTab(popup, isPopup: true, openerId: opener)
+        _ = selectTab(id)
+        if let url = navigationAction.request.url,
+           url.absoluteString != "about:blank",
+           url.scheme == "http" || url.scheme == "https" {
+            popup.load(URLRequest(url: url))
         }
-        return nil
+        Self.logger.info("新窗口 → tab \(id, privacy: .public)")
+        return popup
     }
 
     private func finishNav(_ error: Error?) {
         navTimeoutTask?.cancel(); navTimeoutTask = nil
+        loadingWebView = nil
         guard let cont = navContinuation else { return }
         navContinuation = nil
         if let error { cont.resume(throwing: error) } else { cont.resume() }
@@ -290,7 +515,6 @@ final class SharedBrowser: NSObject, ObservableObject, WKNavigationDelegate, WKU
 
     // MARK: 工具
 
-    /// 把 JS 返回值转成字符串（对象 JSON 化）。
     static func stringify(_ value: Any?) -> String {
         guard let value else { return "" }
         if let s = value as? String { return s }
@@ -304,7 +528,6 @@ final class SharedBrowser: NSObject, ObservableObject, WKNavigationDelegate, WKU
         return String(describing: value)
     }
 
-    /// Swift 字符串 → 安全的 JS 字符串字面量。
     static func jsString(_ s: String) -> String {
         if let d = try? JSONEncoder().encode(s), let str = String(data: d, encoding: .utf8) { return str }
         return "\"\""
@@ -312,18 +535,21 @@ final class SharedBrowser: NSObject, ObservableObject, WKNavigationDelegate, WKU
 
     enum BrowserError: Error, LocalizedError {
         case timeout
-        case superseded   // 被新的导航取代
+        case superseded
+        case snapshotFailed
+        case visionUnavailable
         var errorDescription: String? {
             switch self {
             case .timeout: return "浏览器操作超时"
             case .superseded: return "已被新的导航取代"
+            case .snapshotFailed: return "浏览器截图失败"
+            case .visionUnavailable: return "当前设备不支持端侧视觉识别"
             }
         }
     }
 
-    // MARK: 引导流程辅助（“了解我”用）
+    // MARK: 引导流程辅助
 
-    /// 打开地址并等就绪（load + waitFor 就绪）。失败静默返回。
     func openAndWait(_ urlString: String) async {
         guard let url = URL(string: urlString) else { return }
         lastURL = url
@@ -332,7 +558,6 @@ final class SharedBrowser: NSObject, ObservableObject, WKNavigationDelegate, WKU
         _ = await waitFor(selector: nil)
     }
 
-    /// 抓当前页可见正文（去脚本/样式/导航，截断），供画像总结用。
     func dumpVisibleText(limit: Int = 6000) async -> String {
         let js = """
         var c = document.body ? document.body.cloneNode(true) : null;
@@ -344,18 +569,14 @@ final class SharedBrowser: NSObject, ObservableObject, WKNavigationDelegate, WKU
         return (try? await evalAsync(js)) ?? ""
     }
 
-    /// 滚动到底触发无限滚动加载更多（推荐流用）。返回滚动后的页面高度。
     @discardableResult
     func scrollToBottom() async -> String {
         let js = "window.scrollTo(0, document.body.scrollHeight); return String(document.body.scrollHeight);"
         let h = (try? await evalAsync(js)) ?? ""
-        try? await Task.sleep(nanoseconds: 900_000_000)   // 等懒加载渲染
+        try? await Task.sleep(nanoseconds: 900_000_000)
         return h
     }
 
-    /// 等页面内容真正加载就绪：轮询可见文本长度，直到「达到最小长度」且「连续两次不再增长」
-    /// （= 异步/懒加载内容已渲染完），或超时。返回最终可见文本长度。
-    /// 解决“sleep 固定时间就抓 → 抓到空页/半截”的问题。
     @discardableResult
     func waitForContent(minLength: Int = 200, timeout: TimeInterval = 12) async -> Int {
         let deadline = Date().addingTimeInterval(timeout)
@@ -365,7 +586,7 @@ final class SharedBrowser: NSObject, ObservableObject, WKNavigationDelegate, WKU
             let len = await currentTextLength()
             if len >= minLength && len == lastLen {
                 stableCount += 1
-                if stableCount >= 2 { return len }   // 连续两次不变 = 稳定
+                if stableCount >= 2 { return len }
             } else {
                 stableCount = 0
             }
@@ -375,21 +596,17 @@ final class SharedBrowser: NSObject, ObservableObject, WKNavigationDelegate, WKU
         return lastLen
     }
 
-    /// 当前页可见文本长度（供就绪判定，不返回全文，省开销）。
     private func currentTextLength() async -> Int {
         let js = "return (document.body ? (document.body.innerText||'').length : 0);"
         let s = (try? await evalAsync(js)) ?? "0"
         return Int(s) ?? 0
     }
 
-    /// 刷新当前页并等就绪（推荐页“下拉刷新换一批”用）。
     func reloadAndWait() async {
         webView.reload()
         _ = await waitFor(selector: nil)
     }
 
-    /// 往匹配 selector 的输入框填值并派发 input/change 事件（响应式框架才认）。
-    /// 返回是否填成功（找到了元素）。
     @discardableResult
     func fillInput(selector: String, value: String) async -> Bool {
         let js = """
@@ -404,7 +621,6 @@ final class SharedBrowser: NSObject, ObservableObject, WKNavigationDelegate, WKU
         return ((try? await evalAsync(js)) ?? "false") == "true"
     }
 
-    /// 点击匹配 selector 的元素。返回是否点到。
     @discardableResult
     func clickElement(selector: String) async -> Bool {
         let js = """
@@ -417,7 +633,6 @@ final class SharedBrowser: NSObject, ObservableObject, WKNavigationDelegate, WKU
         return ((try? await evalAsync(js)) ?? "false") == "true"
     }
 
-    /// 用一组“登录态判定”选择器探测是否已登录（任一命中即视为已登录）。
     func isLoggedIn(anyOf selectors: [String]) async -> Bool {
         for sel in selectors {
             let js = "return !!document.querySelector(\(Self.jsString(sel)));"
@@ -426,8 +641,6 @@ final class SharedBrowser: NSObject, ObservableObject, WKNavigationDelegate, WKU
         return false
     }
 
-    /// 读取某域名下是否存在指定名字的 cookie（任一命中即算已登录）。
-    /// 比 DOM 选择器稳得多——登录 cookie（B站 SESSDATA、知乎 z_c0 等）几乎不随改版变。
     func hasCookie(named names: [String], domainContains: String) async -> Bool {
         let store = webView.configuration.websiteDataStore.httpCookieStore
         let cookies = await store.allCookies()
@@ -435,5 +648,336 @@ final class SharedBrowser: NSObject, ObservableObject, WKNavigationDelegate, WKU
             c.domain.contains(domainContains) && names.contains(c.name) && !c.value.isEmpty
         }
     }
+
+    // MARK: 注入用 JS
+
+    private static let dialogPresentJS = """
+    return (function(){
+      function vis(el){
+        if(!el) return false;
+        var r=el.getBoundingClientRect();
+        if(r.width<8||r.height<8) return false;
+        var s=getComputedStyle(el);
+        return s.display!=='none' && s.visibility!=='hidden' && Number(s.opacity)!==0;
+      }
+      var sels=['dialog[open]','[role="dialog"]','[aria-modal="true"]'];
+      for(var i=0;i<sels.length;i++){
+        var nodes=document.querySelectorAll(sels[i]);
+        for(var j=0;j<nodes.length;j++){ if(vis(nodes[j])) return true; }
+      }
+      return false;
+    })();
+    """
+
+    private static let observeJS = #"""
+    return (function(){
+      var interactiveSelector = [
+        'input','textarea','select','button','a[href]','[contenteditable="true"]',
+        '[role="button"]','[role="link"]','[role="combobox"]','[role="checkbox"]',
+        '[role="radio"]','[role="option"]','[role="menuitem"]','[tabindex]:not([tabindex="-1"])'
+      ].join(',');
+      function rect(el){
+        var r=el.getBoundingClientRect();
+        return {x:Math.round(r.x),y:Math.round(r.y),width:Math.round(r.width),height:Math.round(r.height)};
+      }
+      function rendered(el){
+        if(!el) return false;
+        var r=el.getBoundingClientRect(), s=getComputedStyle(el);
+        return r.width>=2 && r.height>=2 && s.display!=='none' && s.visibility!=='hidden' && Number(s.opacity)!==0;
+      }
+      function inViewport(el){
+        var r=el.getBoundingClientRect();
+        return r.bottom>0 && r.right>0 && r.top<innerHeight && r.left<innerWidth;
+      }
+      function text(el){
+        return ((el.innerText||el.textContent||'')+'').replace(/\s+/g,' ').trim().slice(0,120);
+      }
+      function labelFor(el){
+        var aria=el.getAttribute('aria-label')||el.getAttribute('aria-labelledby');
+        if(aria){
+          if(el.getAttribute('aria-labelledby')){
+            var labelled=[].slice.call(document.querySelectorAll(String(aria).split(/\s+/).map(function(id){return '#'+CSS.escape(id);}).join(',')))
+              .map(text).filter(Boolean).join(' ');
+            if(labelled) return labelled;
+          }
+          return String(aria).trim();
+        }
+        if(el.id){
+          var l=document.querySelector('label[for="'+String(el.id).replace(/"/g,'')+'"]');
+          if(l) return text(l);
+        }
+        var wrap=el.closest('label');
+        if(wrap) return text(wrap);
+        var p=el.getAttribute('placeholder')||el.getAttribute('title')||'';
+        if(p) return p.trim();
+        var prev=el.previousElementSibling;
+        if(prev && text(prev)) return text(prev).slice(0,80);
+        return (el.getAttribute('name')||el.id||text(el)).trim();
+      }
+      function contextFor(el){
+        var fieldset=el.closest('fieldset');
+        if(fieldset){ var legend=fieldset.querySelector('legend'); if(legend && text(legend)) return text(legend); }
+        var section=el.closest('section,[role="group"],.form-item,.form-group');
+        if(section){
+          var heading=section.querySelector('h1,h2,h3,h4,h5,h6,legend,.title,.label');
+          if(heading && heading!==el && text(heading)) return text(heading).slice(0,100);
+        }
+        return '';
+      }
+      function z(el){ var n=Number(getComputedStyle(el).zIndex); return Number.isFinite(n)?n:0; }
+      function findSurface(){
+        var sels=['dialog[open]','[role="dialog"]','[aria-modal="true"]','.ant-modal','.ant-drawer-content','.el-dialog','.semi-modal'];
+        var found=[];
+        sels.forEach(function(sel){ document.querySelectorAll(sel).forEach(function(n){if(rendered(n)) found.push(n);}); });
+        if(!found.length){
+          [].slice.call(document.querySelectorAll('div')).slice(0,400).forEach(function(el){
+            var s=getComputedStyle(el), r=el.getBoundingClientRect();
+            if((s.position==='fixed'||s.position==='absolute') && rendered(el) && r.width>=240 && r.height>=160 && el.querySelectorAll(interactiveSelector).length>=2) found.push(el);
+          });
+        }
+        found.sort(function(a,b){ return z(a)-z(b); });
+        return found.length?found[found.length-1]:null;
+      }
+      function overlayRoots(){
+        var sels=['[role="listbox"]','[role="menu"]','.ant-select-dropdown','.el-select-dropdown','.semi-select-option-list','.dropdown-menu'];
+        var out=[];
+        sels.forEach(function(sel){ document.querySelectorAll(sel).forEach(function(n){if(rendered(n)) out.push(n);}); });
+        return out;
+      }
+      function roleFor(el){
+        var explicit=(el.getAttribute('role')||'').toLowerCase();
+        if(explicit) return explicit;
+        var tag=el.tagName.toLowerCase(), t=(el.getAttribute('type')||'').toLowerCase();
+        if(tag==='textarea'||el.isContentEditable) return 'textbox';
+        if(tag==='select') return 'combobox';
+        if(tag==='button'||['button','submit','reset'].indexOf(t)>=0) return 'button';
+        if(tag==='a') return 'link';
+        if(t==='checkbox'||t==='radio') return t;
+        if(tag==='input') return 'textbox';
+        return 'interactive';
+      }
+      function fieldType(el,role){
+        var tag=el.tagName.toLowerCase(), t=(el.getAttribute('type')||'').toLowerCase();
+        if(role==='checkbox'||role==='radio') return role;
+        if(role==='combobox'||tag==='select') return 'combobox';
+        if(t==='file') return 'file';
+        if(role==='textbox'||tag==='input'||tag==='textarea'||el.isContentEditable) return 'textbox';
+        return null;
+      }
+      function occluded(el){
+        if(!inViewport(el)) return false;
+        var r=el.getBoundingClientRect(), x=Math.max(0,Math.min(innerWidth-1,r.left+r.width/2)), y=Math.max(0,Math.min(innerHeight-1,r.top+r.height/2));
+        var hit=document.elementFromPoint(x,y);
+        return !!hit && hit!==el && !el.contains(hit) && !hit.contains(el);
+      }
+      document.querySelectorAll('[data-pi-ref],[data-pi-scroll-ref]').forEach(function(n){
+        n.removeAttribute('data-pi-ref'); n.removeAttribute('data-pi-scroll-ref');
+      });
+      var surface=findSurface(), roots=surface?[surface]:[document];
+      overlayRoots().forEach(function(root){if(roots.indexOf(root)<0) roots.push(root);});
+      var nodes=[], seen=new Set();
+      roots.forEach(function(root){
+        if(root!==document && root.matches && root.matches(interactiveSelector) && !seen.has(root)){seen.add(root);nodes.push(root);}
+        root.querySelectorAll(interactiveSelector).forEach(function(el){if(!seen.has(el)){seen.add(el);nodes.push(el);}});
+      });
+      function viewportDistance(el){
+        var r=el.getBoundingClientRect();
+        if(r.bottom<0) return -r.bottom;
+        if(r.top>innerHeight) return r.top-innerHeight;
+        return 0;
+      }
+      nodes.sort(function(a,b){return viewportDistance(a)-viewportDistance(b);});
+      var scrolls=[], scrollMap=new Map(), scrollIndex=1;
+      function registerScroll(el){
+        if(!el || el===document.body || el===document.documentElement) return 'viewport';
+        if(scrollMap.has(el)) return scrollMap.get(el);
+        var ref='s'+scrollIndex++, r=rect(el);
+        el.setAttribute('data-pi-scroll-ref',ref); scrollMap.set(el,ref);
+        scrolls.push({ref:ref,bbox:r,scrollTop:Math.round(el.scrollTop),scrollHeight:Math.round(el.scrollHeight),clientHeight:Math.round(el.clientHeight),canScrollUp:el.scrollTop>1,canScrollDown:el.scrollTop+el.clientHeight<el.scrollHeight-1});
+        return ref;
+      }
+      function scrollParent(el){
+        for(var p=el.parentElement;p&&p!==document.body;p=p.parentElement){
+          var s=getComputedStyle(p), oy=s.overflowY;
+          if((oy==='auto'||oy==='scroll'||oy==='overlay') && p.scrollHeight>p.clientHeight+4) return registerScroll(p);
+        }
+        return 'viewport';
+      }
+      roots.forEach(function(root){
+        var candidates=root===document?document.querySelectorAll('body *'):root.querySelectorAll('*');
+        [].slice.call(candidates).slice(0,800).forEach(function(el){
+          var s=getComputedStyle(el);
+          if((s.overflowY==='auto'||s.overflowY==='scroll'||s.overflowY==='overlay') && el.scrollHeight>el.clientHeight+4 && rendered(el)) registerScroll(el);
+        });
+      });
+      var elements=[], fields=[], elementIndex=1;
+      nodes.slice(0,180).forEach(function(el){
+        var inputType=(el.getAttribute('type')||'').toLowerCase();
+        if(inputType==='hidden'||!rendered(el)) return;
+        var ref='e'+elementIndex++, role=roleFor(el), kind=fieldType(el,role), tag=el.tagName.toLowerCase();
+        el.setAttribute('data-pi-ref',ref);
+        var item={ref:ref,role:role,tag:tag,type:kind||role,label:labelFor(el).slice(0,100),text:text(el),context:contextFor(el),name:el.getAttribute('name')||'',id:el.id||'',placeholder:el.getAttribute('placeholder')||'',required:!!(el.required||el.getAttribute('aria-required')==='true'),disabled:!!(el.disabled||el.getAttribute('aria-disabled')==='true'),readOnly:!!el.readOnly,value:tag==='select'?(el.value||''):((el.value||el.innerText||'')+'').slice(0,120),bbox:rect(el),inViewport:inViewport(el),occluded:occluded(el),scrollRef:scrollParent(el)};
+        if(tag==='select') item.options=[].slice.call(el.options).slice(0,40).map(function(o){return {text:(o.text||'').trim(),value:o.value,selected:o.selected};});
+        elements.push(item);
+        if(kind) fields.push(item);
+      });
+      var doc=document.scrollingElement||document.documentElement;
+      scrolls.unshift({ref:'viewport',bbox:{x:0,y:0,width:innerWidth,height:innerHeight},scrollTop:Math.round(scrollY||doc.scrollTop||0),scrollHeight:Math.round(doc.scrollHeight),clientHeight:Math.round(innerHeight),canScrollUp:(scrollY||doc.scrollTop||0)>1,canScrollDown:(scrollY||doc.scrollTop||0)+innerHeight<doc.scrollHeight-1});
+      var stateSeed=[location.href,surface?'modal':'page',elements.map(function(e){return [e.role,e.label,e.text,e.value,e.inViewport].join(':');}).join('|'),scrolls.map(function(s){return s.ref+':'+s.scrollTop;}).join('|')].join('||');
+      var hash=0; for(var i=0;i<stateSeed.length;i++) hash=((hash<<5)-hash+stateSeed.charCodeAt(i))|0;
+      return JSON.stringify({url:location.href,title:document.title,surface:surface?'modal':'page',viewport:{width:innerWidth,height:innerHeight,deviceScaleFactor:devicePixelRatio||1},stateId:String(hash),scrollContainers:scrolls,elements:elements.slice(0,120),fields:fields.slice(0,80)});
+    })();
+    """#
+
+    private static let actionJS = #"""
+    return await (async function(){
+      function resolve(ref){
+        if(!ref) return null;
+        var value=String(ref).trim();
+        var hit=document.querySelector('[data-pi-ref="'+value.replace(/"/g,'')+'"]');
+        if(hit) return hit;
+        try { return document.querySelector(value); } catch(e) { return null; }
+      }
+      function nativeSet(el,value){
+        el.focus();
+        if(el.isContentEditable){ el.innerText=value; el.dispatchEvent(new InputEvent('input',{bubbles:true,data:value,inputType:'insertText'})); return; }
+        var proto=el.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;
+        var desc=Object.getOwnPropertyDescriptor(proto,'value');
+        if(desc&&desc.set) desc.set.call(el,value); else el.value=value;
+        el.dispatchEvent(new InputEvent('input',{bubbles:true,data:value,inputType:'insertText'}));
+        el.dispatchEvent(new Event('change',{bubbles:true}));
+      }
+      function fingerprint(){
+        var controls=[].slice.call(document.querySelectorAll('input,textarea,select,[contenteditable="true"]')).slice(0,100).map(function(el){return (el.value||el.innerText||'')+':'+!!el.checked;}).join('|');
+        var dialogs=document.querySelectorAll('dialog[open],[role="dialog"],[aria-modal="true"],[role="listbox"],[role="menu"]').length;
+        return [location.href,document.title,document.body?document.body.innerText.slice(-1000):'',controls,dialogs,Math.round(scrollY)].join('||');
+      }
+      var before=fingerprint(), action=String(command.action||'').toLowerCase(), target=command.target||command.ref||'', el=resolve(target), result={ok:false,action:action,target:target};
+      if(action==='click_point'){
+        var x=Number(command.x), y=Number(command.y);
+        if(!Number.isFinite(x)||!Number.isFinite(y)||x<0||y<0||x>innerWidth||y>innerHeight) result.error='INVALID_POINT';
+        else {
+          el=document.elementFromPoint(x,y);
+          if(el) el=el.closest('button,a[href],input,textarea,select,[role="button"],[role="option"],[role="checkbox"],[role="radio"],[tabindex]')||el;
+          if(!el) result.error='NOT_FOUND';
+          else {
+            var pointText=((el.innerText||el.value||el.getAttribute('aria-label')||'')+'').replace(/\s+/g,' ').trim();
+            if(/(提交|投递|立即申请|发送申请|确认投递|^submit$|^apply( now)?$|send application)/i.test(pointText)) result.error='BLOCKED_RISKY_ACTION';
+            else { el.focus(); el.click(); result.ok=true; result.domRef=el.getAttribute('data-pi-ref')||el.closest('[data-pi-ref]')?.getAttribute('data-pi-ref')||null; }
+          }
+        }
+      } else if(action==='click'){
+        if(!el) result.error='NOT_FOUND';
+        else if(el.disabled||el.getAttribute('aria-disabled')==='true') result.error='DISABLED';
+        else {
+          var risky=((el.innerText||el.value||el.getAttribute('aria-label')||'')+'').replace(/\s+/g,' ').trim();
+          if(/(提交|投递|立即申请|发送申请|确认投递|^submit$|^apply( now)?$|send application)/i.test(risky)) result.error='BLOCKED_RISKY_ACTION';
+          else { el.scrollIntoView({block:'center',inline:'nearest'}); el.focus(); el.click(); result.ok=true; }
+        }
+      } else if(action==='type'){
+        if(!el) result.error='NOT_FOUND';
+        else { el.scrollIntoView({block:'center',inline:'nearest'}); nativeSet(el,String(command.value==null?'':command.value)); result.ok=true; result.actual=(el.value||el.innerText||'').slice(0,160); }
+      } else if(action==='select'){
+        if(!el) result.error='NOT_FOUND';
+        else if(el.tagName==='SELECT'){
+          var wanted=String(command.value==null?'':command.value), options=[].slice.call(el.options);
+          var option=options.find(function(o){return o.value===wanted||(o.text||'').trim()===wanted;})||options.find(function(o){return (o.text||'').indexOf(wanted)>=0;});
+          if(!option) result.error='NO_OPTION';
+          else { el.value=option.value; el.dispatchEvent(new Event('input',{bubbles:true})); el.dispatchEvent(new Event('change',{bubbles:true})); result.ok=true; result.actual=(option.text||'').trim(); }
+        } else { el.scrollIntoView({block:'center',inline:'nearest'}); el.click(); result.ok=true; result.needsObserve=true; }
+      } else if(action==='scroll'){
+        var scroller=target&&target!=='viewport'?document.querySelector('[data-pi-scroll-ref="'+String(target).replace(/"/g,'')+'"]'):null;
+        var dir=String(command.direction||'down').toLowerCase(), sign=dir==='up'?-1:1, amount=Number(command.amount||0.7);
+        if(!Number.isFinite(amount)) amount=0.7; amount=Math.max(0.1,Math.min(1.5,amount));
+        if(scroller){ var old=scroller.scrollTop; scroller.scrollBy({top:sign*scroller.clientHeight*amount,left:0,behavior:'auto'}); result.ok=true; result.beforeScroll=Math.round(old); result.afterScroll=Math.round(scroller.scrollTop); result.atBoundary=Math.abs(scroller.scrollTop-old)<2; }
+        else { var oldY=scrollY; window.scrollBy({top:sign*innerHeight*amount,left:0,behavior:'auto'}); result.ok=true; result.beforeScroll=Math.round(oldY); result.afterScroll=Math.round(scrollY); result.atBoundary=Math.abs(scrollY-oldY)<2; }
+      } else if(action==='focus'){
+        if(!el) result.error='NOT_FOUND'; else { el.scrollIntoView({block:'center',inline:'nearest'}); el.focus(); result.ok=true; }
+      } else result.error='UNKNOWN_ACTION';
+      await new Promise(function(done){setTimeout(done,300);});
+      var after=fingerprint(); result.changed=before!==after; result.url=location.href;
+      return JSON.stringify(result);
+    })();
+    """#
+
+    private static let fillFormJS = #"""
+    function vis(el){
+      if(!el) return false;
+      var r=el.getBoundingClientRect();
+      if(r.width<1||r.height<1) return false;
+      var s=getComputedStyle(el);
+      return s.display!=='none' && s.visibility!=='hidden';
+    }
+    function resolve(target){
+      if(!target) return null;
+      var t=String(target).trim();
+      var byRef=document.querySelector('[data-pi-ref="'+t+'"]');
+      if(byRef) return byRef;
+      try { var css=document.querySelector(t); if(css && vis(css)) return css; } catch(e) {}
+      var byId=document.getElementById(t); if(byId && vis(byId)) return byId;
+      var byName=document.querySelector('[name="'+t.replace(/"/g,'')+'"]');
+      if(byName && vis(byName)) return byName;
+      var low=t.toLowerCase();
+      var nodes=document.querySelectorAll('input,textarea,select,[contenteditable="true"]');
+      for(var i=0;i<nodes.length;i++){
+        var el=nodes[i];
+        if(!vis(el)) continue;
+        var lab=(el.getAttribute('aria-label')||el.getAttribute('placeholder')||el.name||el.id||'').toLowerCase();
+        if(el.id){
+          var l=document.querySelector('label[for="'+el.id+'"]');
+          if(l) lab += ' '+(l.innerText||'').toLowerCase();
+        }
+        var wrap=el.closest('label');
+        if(wrap) lab += ' '+(wrap.innerText||'').toLowerCase();
+        if(lab.indexOf(low)>=0) return el;
+      }
+      return null;
+    }
+    function setNative(el, value){
+      el.focus();
+      if(el.isContentEditable){
+        el.innerText=value;
+        el.dispatchEvent(new Event('input',{bubbles:true}));
+        return;
+      }
+      var proto = el.tagName==='TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      var desc = Object.getOwnPropertyDescriptor(proto, 'value');
+      if(desc && desc.set) desc.set.call(el, value); else el.value = value;
+      el.dispatchEvent(new InputEvent('input',{bubbles:true, data:value, inputType:'insertText'}));
+      el.dispatchEvent(new Event('change',{bubbles:true}));
+    }
+    function fillOne(field){
+      var el=resolve(field.target || field.ref);
+      if(!el) return {target: field.target||field.ref, ok:false, error:'NOT_FOUND'};
+      var kind=(field.type||'').toLowerCase();
+      var value=field.value==null?'':String(field.value);
+      var t=(el.getAttribute('type')||'').toLowerCase();
+      if(kind==='checkbox' || t==='checkbox'){
+        var on = value==='true'||value==='1'||value==='yes'||value==='on';
+        if(el.checked!==on) el.click();
+        return {target: field.target||field.ref, ok:true};
+      }
+      if(kind==='radio' || t==='radio'){
+        if(!el.checked) el.click();
+        return {target: field.target||field.ref, ok:true};
+      }
+      if(el.tagName==='SELECT'){
+        var opts=[].slice.call(el.options);
+        var hit=opts.find(function(o){ return (o.text||'').trim()===value || o.value===value; });
+        if(!hit) hit=opts.find(function(o){ return (o.text||'').indexOf(value)>=0; });
+        if(!hit) return {target: field.target||field.ref, ok:false, error:'NO_OPTION'};
+        el.value=hit.value;
+        el.dispatchEvent(new Event('input',{bubbles:true}));
+        el.dispatchEvent(new Event('change',{bubbles:true}));
+        return {target: field.target||field.ref, ok:true};
+      }
+      el.scrollIntoView({block:'center'});
+      setNative(el, value);
+      return {target: field.target||field.ref, ok:true};
+    }
+    if(!Array.isArray(fields)) return JSON.stringify({ok:false, error:'fields 不是数组'});
+    var results=fields.map(fillOne);
+    return JSON.stringify({ok:true, filled: results.filter(function(r){return r.ok;}).length, total: results.length, results: results});
+    """#
 }
 #endif

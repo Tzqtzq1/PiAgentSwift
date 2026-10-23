@@ -30,6 +30,8 @@ public protocol Tool: Sendable {
     var parametersSchema: JSONValue { get }
     /// 权限级别。默认 allow；有副作用/隐私风险的工具应设为 ask。
     var permission: ToolPermission { get }
+    /// 独占工具（共享 WebView / 可变 UI）。Agent 不会把它和别的工具并行。
+    var exclusive: Bool { get }
     /// 真正执行。抛错会被 agent loop 捕获并作为错误结果回喂给模型。
     func execute(arguments: [String: JSONValue]) async throws -> ToolResult
 }
@@ -37,6 +39,7 @@ public protocol Tool: Sendable {
 /// 默认权限：allow（现有无副作用工具不必改）。
 public extension Tool {
     var permission: ToolPermission { .allow }
+    var exclusive: Bool { false }
 }
 
 /// 转成 OpenAI `tools` 数组里的一个元素。

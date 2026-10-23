@@ -11,6 +11,7 @@ import WebKit
 struct DocumentConvertTool: Tool {
     let name = "read_document"
     let description = "读取用户上传的文档文件(Word/PPT/Excel/PDF/EPUB/CSV等)，将其转换为文本内容返回。当用户发送了一个文件附件时使用此工具。"
+    var exclusive: Bool { true }
 
     let parametersSchema: JSONValue = .object([
         "type": .string("object"),
